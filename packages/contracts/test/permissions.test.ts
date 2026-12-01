@@ -6,15 +6,37 @@ import {
   INVALID_COPY_SUFFIX,
   ProviderCapabilities,
   SessionOptions,
+  Settings,
 } from "../src";
 
 describe("permission levels (§11.2)", () => {
   it("adds read_only below the existing levels, keeping the old ones valid", () => {
-    expect(AutonomyLevel.options).toEqual(["read_only", "supervised", "auto", "full"]);
+    expect(AutonomyLevel.options).toEqual([
+      "read_only",
+      "supervised",
+      "auto",
+      "full",
+      "unrestricted",
+    ]);
     for (const level of AutonomyLevel.options) {
       expect(AutonomyLevel.parse(JSON.parse(JSON.stringify(level)))).toBe(level);
     }
     expect(AutonomyLevel.safeParse("readonly").success).toBe(false);
+  });
+
+  it("adds unrestricted after full, never as the default, and stored levels still load", () => {
+    expect(Settings.parse({}).autonomy.default).toBe("auto");
+    for (const level of ["full", "unrestricted"] as const) {
+      const stored = JSON.parse(JSON.stringify(Settings.parse({ autonomy: { default: level } })));
+      expect(Settings.parse(stored).autonomy.default).toBe(level);
+    }
+    const opts = SessionOptions.parse({
+      sessionId: "s1",
+      role: "agent",
+      cwd: "/repo",
+      autonomy: "unrestricted",
+    });
+    expect(SessionOptions.parse(JSON.parse(JSON.stringify(opts)))).toEqual(opts);
   });
 
   it("round-trips session options at read_only", () => {

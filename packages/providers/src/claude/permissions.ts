@@ -28,8 +28,10 @@ export type Gate = { ask: false } | { ask: true; action: ApprovalAction; reason:
  * - auto       -> `acceptEdits`, plus the risky-action classifier
  * - full       -> `bypassPermissions`, asking only for writes outside the worktree (the OS
  *                 temp directory counts as inside, except for secrets files there)
+ * - unrestricted -> `bypassPermissions`, and `ClaudePolicy.gate` never asks; Task subagents
+ *                 run in the same CLI, so the same hook and `canUseTool` decide their calls
  * Plan mode overrides all of them with `plan`. CodeDen's own credential files ask at every
- * level and are refused for read-only sessions (`../policy/codeden-home`).
+ * level but Unrestricted and are refused for read-only sessions (`../policy/codeden-home`).
  */
 export function permissionModeFor(autonomy: AutonomyLevel, planMode: boolean): PermissionMode {
   if (planMode) return "plan";
@@ -144,6 +146,8 @@ export class ClaudePolicy {
     if (toolName === PLAN_TOOL) {
       return { ask: true, action: "plan", reason: "The agent finished planning" };
     }
+    // Refusals (read-only, plan mode) come from `denial`, which runs first at every level.
+    if (this.autonomy === "unrestricted") return { ask: false };
     const risk = this.assess(toolName, input, dir);
     // CodeDen's own credentials are covered only by an approval given for them, in the same
     // directory: approving `cat runner/runner.json` in the worktree, or the whole Read tool,
