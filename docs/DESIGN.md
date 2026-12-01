@@ -480,7 +480,7 @@ The orchestrator must always know what's happening across all projects, and each
 
 - **What an automation is:** a **trigger**, an **action**, a **target** and **guards**.
   - **Triggers:** `cron` (croner, in the project's timezone), `event` (`session.finished`, `pr.opened`, `pr.merged`, `pr.checks_failed`, `issue.opened`, `issue.labeled`, …), or `manual`.
-  - **Actions:** start an agent session with a prompt template, message the PM, or run triage. A session action carries its agent (provider, model, effort) and its **permissions** (the §11.2 level, Read-only to Full), separate from the automation itself.
+  - **Actions:** start an agent session with a prompt template, message the PM, or run triage. A session action carries its agent (provider, model, effort) and its **permissions** (the §11.2 level, Read-only to Unrestricted), separate from the automation itself.
   - **Guards:** an overlap policy (`skip-if-running`, the default, or `queue` or `run-anyway`, using the `workKey` conflict check from §8.4), a concurrency cap, quiet hours, a maximum per day, and catching up missed runs after downtime.
 - **Templates** are Markdown files with YAML frontmatter (trigger, provider, autonomy, prompt), so they're readable and editable. Built-in templates:
   - security audit
@@ -674,7 +674,7 @@ Approvals and questions block an agent, so they get stronger cues. When one arri
 
 ### 11.2 Autonomy levels (Permissions)
 
-The UI calls these **Permissions** and shows them as a ladder, **Read-only → Supervised → Auto → Full**, with one plain line each; they are stored as `autonomy` (`read_only`, `supervised`, `auto`, `full`) on sessions, projects, settings and automation actions. Each level maps onto each provider's **native** enforcement:
+The UI calls these **Permissions** and shows them as a ladder, **Read-only → Supervised → Auto → Full → Unrestricted**, with one plain line each; they are stored as `autonomy` (`read_only`, `supervised`, `auto`, `full`, `unrestricted`) on sessions, projects, settings and automation actions. Each level maps onto each provider's **native** enforcement:
 
 - **Read-only:** can read and run checks, but never edits files, commits or pushes.
   - Offered only where the provider reports `capabilities.readOnly`; the server refuses `read_only` agent sessions on other providers. UI and orchestration read the capability, never the provider id.
@@ -707,6 +707,13 @@ The UI calls these **Permissions** and shows them as a ladder, **Read-only → S
   - **OpenCode:** the same asks as under Auto, and CodeDen's policy approves them all except writes outside the worktree.
   - **Cursor:** the same as OpenCode.
   - **Gemini CLI:** the same as OpenCode.
+- **Unrestricted** (added 2026-12-01, #695): never asks for approval, for the session and every subagent or child session it starts, not even for what Full still asks about (writes outside the worktree, CodeDen's own home and credentials, the agent CLIs' logins, agents' own allow-lists: the "every level" rules below hold at every level but this one).
+  - **Claude:** `bypassPermissions`, and `ClaudePolicy.gate` never asks. Task subagents run in the same CLI behind the same PreToolUse hook and `canUseTool`, so they follow the session's level.
+  - **Codex:** `never` approvals with the `danger-full-access` sandbox (network on). The agents Codex spawns take the thread's approval and sandbox policy; any request Codex still sends, a spawned agent's included, is approved by policy.
+  - **OpenCode:** CodeDen's policy approves every ask (with `once`), child sessions' asks included, since they arrive on the session's event stream.
+  - **Cursor** and **Gemini CLI:** CodeDen's policy approves every request with the agent's "once" option. CodeDen still never starts Cursor with `--force` or Gemini CLI with `--yolo`.
+  - **Unchanged:** read-only roles stay read-only (`SessionOptions.readOnly` refusals hold), plan mode still plans and its plan approval still goes to the user, questions to the user (`ask_user`, the providers' question tools, Codex's MCP elicitations marked for the user) still reach the user, and tokens are still never logged or persisted.
+  - **Opt-in only.** Never a default and never picked automatically (the default stays Auto, §3). Choosing it in any level picker (Settings → Autonomy, a project's Permissions, the composer's Permissions picker, the automation editor) asks for one confirmation with a warning: the agent can write anywhere on the machine, including CodeDen's home and credentials, the agent CLIs' logins and the agents' allow-lists; use it only on a machine or sandbox you can afford to lose. It is styled as a warning wherever it shows. No agent sets it: the orchestrator's `create_project`/`update_project` and the PM's `create_automation`/`update_automation` refuse it. An automation file that asks for it is flagged on import like Full, and its runs are capped at the level a person approved as for any level (§10).
 - **The OS temp directory** (`os.tmpdir()`, `%TEMP%`/`%TMP%`, `$TMPDIR`, `/tmp`, and Git Bash's `/tmp` on Windows) counts as inside the worktree for writes and deletes under Auto and Full, so logs and scratch files there don't ask. Only the temp directories themselves qualify: never their root, a filesystem root or the home directory, and a secrets file written there still asks. Supervised is unchanged.
 - **The session's own branch** (the branch of its own worktree, `SessionOptions.ownBranch`; never its base branch or `main`/`master`) may be force-pushed **with a lease** without asking, as after a rebase; plain `--force`, refspecs with `+` and remote deletions still ask. `git branch -d` (merged work only) doesn't ask; `-D` does. `create_pull_request` retries a rejected push of the session's own branch with a lease.
 - **Claude's own notes** (its plans folder, `plansDirectory` or `~/.claude/plans`, and the project's auto-memory folder) count like the temp directory for Claude sessions under Auto and Full: plan mode and memory writes don't ask. Only the user's own Claude settings can move them, never a folder covering Claude's config folder, the home directory or a filesystem root, and a secrets file there still asks.
