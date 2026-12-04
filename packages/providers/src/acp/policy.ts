@@ -54,6 +54,7 @@ export const WRITE_KINDS = new Set(["edit", "delete", "move"]);
  * - supervised -> every edit and command goes to the user, plus anything risky
  * - auto       -> only risky calls go to the user
  * - full       -> only writes outside the worktree go to the user
+ * - unrestricted -> nothing goes to the user but the plan approval; refusals remain
  * While planning, edits and writing commands are refused at every level. Tools of CodeDen's
  * own (trusted) MCP servers never ask; other MCP and unknown tools ask under supervised and
  * are refused for read-only sessions.
@@ -88,6 +89,13 @@ export class AcpPolicy {
   }
 
   decide(call: AcpToolState): AcpPolicyDecision {
+    const decision = this.judge(call);
+    // Leaving plan mode is the plan approval, which stays with the user at every level.
+    if (decision.kind !== "ask" || decision.action === "plan") return decision;
+    return this.autonomy === "unrestricted" ? ALLOW : decision;
+  }
+
+  private judge(call: AcpToolState): AcpPolicyDecision {
     // Only calls of kind `other` can be MCP calls (`mcpOf`): a command or an edit is judged
     // as one, whatever the agent titled it.
     const mcp = mcpOf(call, this.mcpServers);

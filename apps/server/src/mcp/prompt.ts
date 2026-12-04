@@ -53,6 +53,8 @@ function permissionLine(session: PromptSession): string {
       return `- Your permission level is Auto: edits and commands inside ${where} are pre-approved, so go ahead. Risky actions ask the user for approval automatically, so you don't need to ask first.`;
     case "full":
       return `- Your permission level is Full: edits and commands inside ${where} are pre-approved, so go ahead. Anything outside it is refused or goes to the user for approval automatically, so you don't need to ask first.`;
+    case "unrestricted":
+      return "- Your permission level is Unrestricted: nothing you do asks the user for approval, inside or outside your worktree, so go ahead and keep to what your brief asks.";
   }
 }
 

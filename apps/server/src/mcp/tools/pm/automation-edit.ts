@@ -5,6 +5,7 @@ import {
   AutomationTrigger,
 } from "@codeden/contracts";
 import { z } from "zod";
+import { askedAutonomy } from "../../../services/automations/approval";
 import { pmChangeInbox } from "../../../services/automations/pm-change-notice";
 import { defineTool, ToolError } from "../../define";
 
@@ -20,6 +21,15 @@ const fields = {
   guards: AutomationGuardsPatch,
   workKey: z.string().min(1).max(200).describe("<kind>:<id>, e.g. automation:release-notes"),
 };
+
+/** Unrestricted (§11.2) is the user's own choice, behind a warning: the PM never sets it. */
+function refuseUnrestricted(action: Automation["action"] | undefined): void {
+  if (action && askedAutonomy({ action }) === "unrestricted") {
+    throw new ToolError(
+      "Unrestricted permissions are the user's choice: use 'full' or lower, and the user can raise it in Automations",
+    );
+  }
+}
 
 const summary = (a: Automation) => ({
   id: a.id,
@@ -45,6 +55,7 @@ export const createAutomation = defineTool({
     allProjects: z.boolean().optional(),
   }),
   handler: async ({ allProjects, ...input }, { services, projectId }) => {
+    refuseUnrestricted(input.action);
     const created = services.automations.definitions.create(
       { ...input, projectId: allProjects ? undefined : projectId, enabled: false },
       { createdBy: "pm" },
@@ -75,6 +86,7 @@ export const updateAutomation = defineTool({
     workKey: fields.workKey.optional(),
   }),
   handler: async ({ automationId, ...patch }, { services, projectId, sessionId }) => {
+    refuseUnrestricted(patch.action);
     const current = services.automations.definitions.get(automationId);
     if (current.target.type === "all_projects") {
       throw new ToolError(
