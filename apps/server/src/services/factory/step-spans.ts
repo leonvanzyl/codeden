@@ -1,5 +1,5 @@
 import { type FactoryItem, factoryTimeStep } from "@codeden/contracts";
-import { and, asc, eq, gt, isNull } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { events } from "../../db/schema-core";
 import { factoryItemSteps } from "../../db/schema-factory";
@@ -53,6 +53,11 @@ const BATCH = 1_000;
  * number of events replayed.
  */
 export function fillStepSpans(db: Db): number {
+  // A database migrated only part of the way (an explicit migrations folder) has no table yet.
+  const table = db.get<{ name: string }>(
+    sql`select name from sqlite_master where type = 'table' and name = 'factory_item_steps'`,
+  );
+  if (!table) return 0;
   const filled = db.select({ id: factoryItemSteps.id }).from(factoryItemSteps).limit(1).get();
   if (filled) return 0;
   const any = db
