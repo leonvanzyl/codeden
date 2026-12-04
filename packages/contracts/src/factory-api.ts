@@ -4,7 +4,6 @@ import { AutonomyMode, FactoryLimits, FactoryLoopState, MergePath } from "./fact
 import { FactoryItemCost } from "./factory-cost";
 import { DigestFollowUps, FactoryFollowUp, ReviewFollowUps } from "./factory-follow-ups";
 import { FactoryHeldIssue, FactoryHold, FactoryStop } from "./factory-hold";
-import { DEFAULT_FIX_ROUNDS, DEFAULT_REVIEW_ROUNDS, withReviewRounds } from "./factory-reviews";
 import {
   DigestLesson,
   FactoryLesson,
@@ -25,6 +24,7 @@ import {
   WorkType,
 } from "./factory-pipeline";
 import { FactoryFailureKind, FactoryPrEntry } from "./factory-prs";
+import { DEFAULT_FIX_ROUNDS, DEFAULT_REVIEW_ROUNDS, withReviewRounds } from "./factory-reviews";
 import {
   DigestSpotChecks,
   FactorySpotChecks,

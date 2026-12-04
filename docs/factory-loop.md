@@ -251,7 +251,7 @@ The daily budget only stops new work: work in flight carries on even while the l
 The **Needs you** lane in the Factory view, and the header's **need you** count, list only what a person has to move:
 
 - **Review and merge PR #n**: a pull request that passed every check and that the factory doesn't merge itself (auto-merge off, an untrusted author), or an **escalation** because it touches a protected area.
-- **Retry: stopped after N review rounds**: stopped work whose pull request is still open.
+- **Retry: stopped after N revise rounds**: stopped work whose pull request is still open.
 - **Retry or dismiss: stopped without a pull request**: work that stopped in the last day without one.
 - **Answer the agent's question**: an agent asked you something or wants an approval.
 - **Approve the spec**: with [Approve specs before building](software-factory.md#approve-specs-before-building) on, a feature's spec waits for you after Analyze. Approve it and the agent builds it, or ask for changes and it revises the spec. While it waits it holds no agent and no room under **PRs open at most**.
