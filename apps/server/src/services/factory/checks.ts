@@ -233,7 +233,11 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
   const docs = i.type === "docs" && docsOnly(i.pr);
   const reviewed = !docs && !i.reviewOff;
   if (i.reviewOff)
-    set("review", "skipped", `${REVIEW_OFF_DETAIL}: no agent review, CI and the other checks decide`);
+    set(
+      "review",
+      "skipped",
+      `${REVIEW_OFF_DETAIL}: no agent review, CI and the other checks decide`,
+    );
   else if (docs)
     set("review", "skipped", "Docs-only change: the docs pipeline has no agent review");
   else if (!i.review)
@@ -308,10 +312,11 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
     set("security", "fail", `Audit failed: ${i.audit.detail}`);
   else if (concerns.length > 0) set("security", "fail", `Reviewer: ${concerns.join("; ")}`);
   else if (!reviewed && !(i.auditConfigured && !i.audit)) {
-    const why = i.reviewOff ? `${REVIEW_OFF_DETAIL}: no reviewer security pass` : "Docs-only change";
+    const why = i.reviewOff
+      ? `${REVIEW_OFF_DETAIL}: no reviewer security pass`
+      : "Docs-only change";
     set("security", "pass", i.auditConfigured ? `Audit clean; ${lowerFirst(why)}` : why);
-  }
-  else if ((i.auditConfigured && !i.audit) || !i.review)
+  } else if ((i.auditConfigured && !i.audit) || !i.review)
     set(
       "security",
       "pending",

@@ -50,9 +50,7 @@ export function reviseRoundsAllowed(
   reviewFailed: boolean,
 ): number {
   const rounds =
-    reviewFailed && tuning.maxReviewRounds > 0
-      ? tuning.maxReviewRounds - 1
-      : tuning.maxFixAttempts;
+    reviewFailed && tuning.maxReviewRounds > 0 ? tuning.maxReviewRounds - 1 : tuning.maxFixAttempts;
   return rounds + autoReReviews(item);
 }
 

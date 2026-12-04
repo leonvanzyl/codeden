@@ -15,8 +15,9 @@ import { factorySteps } from "./support/factory-steps";
 
 let env: FactoryEnv;
 afterEach(() => env?.close());
-const { item, tick, enable, backlogItem, openPr, verifying, review, lastMessageTo } =
-  factorySteps(() => env);
+const { item, tick, enable, backlogItem, openPr, verifying, review, lastMessageTo } = factorySteps(
+  () => env,
+);
 
 const REQUEST_CHANGES = {
   verdict: "request_changes",
