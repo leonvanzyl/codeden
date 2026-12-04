@@ -36,6 +36,7 @@ export * from "./factory-retry";
 export * from "./factory-reviews";
 export * from "./factory-scorecard";
 export * from "./factory-spot-checks";
+export * from "./factory-step-times";
 export * from "./form-answers";
 export * from "./github";
 export * from "./hook-output";
