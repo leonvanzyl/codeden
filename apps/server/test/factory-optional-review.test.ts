@@ -1,4 +1,4 @@
-import { type FactoryLoop, REVIEW_OFF_DETAIL } from "@codeden/contracts";
+import { type FactoryLoop, REVIEW_OFF_DETAIL, type ReviewVerdictInit } from "@codeden/contracts";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { factoryLoops } from "../src/db/schema-factory";
@@ -19,14 +19,14 @@ const { item, tick, enable, backlogItem, openPr, verifying, review, lastMessageT
   () => env,
 );
 
-const REQUEST_CHANGES = {
+const REQUEST_CHANGES: ReviewVerdictInit = {
   verdict: "request_changes",
   summary: "The counter never resets",
   criteria: [{ criterion: "Counter increments", met: false }],
   vision: { aligned: true },
   tests: { adequate: true },
   security: { concerns: [] },
-} as const;
+};
 
 const reviewerStarts = () =>
   env.starts.filter((s) => s.workKey?.startsWith("factory:review:")).length;
@@ -166,9 +166,11 @@ describe("settings saved before review rounds existed", () => {
       .where(eq(factoryLoops.projectId, env.project.id))
       .get();
     const { reviews: _r, maxReviewRounds: _m, ...old } = row?.loop.tuning ?? {};
+    // The stored JSON has the old shape, which today's type doesn't describe.
+    const tuning = { ...old, maxFixAttempts: 1 } as FactoryLoop["tuning"];
     env.db.db
       .update(factoryLoops)
-      .set({ loop: { ...(row?.loop as FactoryLoop), tuning: { ...old, maxFixAttempts: 1 } } })
+      .set({ loop: { ...(row?.loop as FactoryLoop), tuning } })
       .where(eq(factoryLoops.projectId, env.project.id))
       .run();
     const { id, builder } = await verifying("success");
