@@ -69,6 +69,7 @@ export * from "./slash-commands";
 export * from "./token-saver";
 export * from "./tool-output";
 export * from "./tools";
+export * from "./trackers";
 export * from "./updates";
 export * from "./usage";
 export * from "./version";
