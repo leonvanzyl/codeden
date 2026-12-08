@@ -355,7 +355,7 @@ export default defineConfig(async ({ mode }) => {
     test: {
       passWithNoTests: true,
       projects: mode === "slow" ? SLOW : FAST,
-      // CI's `--shard` split by weight, heavy files first (`vitest.shards.ts`).
+      // CI's `--shard` split by weight (`vitest.shards.ts`).
       sequence: { sequencer: WeightedSequencer },
     },
   };

@@ -10,10 +10,11 @@ const WEIGHT: Record<string, number> = { "@codeden/server (runner)": 6 };
 const weight = (spec: TestSpecification) => WEIGHT[spec.project.name] ?? 1;
 
 /**
- * Splits `pnpm test --shard` by weight instead of by file count, and starts the heavy files
- * first. Vitest's own shards hash the file paths, so the runner suites bunched up by chance and
- * one of CI's shards took half as long again as the others. Every shard computes the same split:
- * the files go heaviest first (then by project and path) to the lightest shard so far.
+ * Splits `pnpm test --shard` by weight instead of by file count. Vitest's own shards hash the
+ * file paths, so the runner suites bunched up by chance and one of CI's shards took half as long
+ * again as the others. Every shard computes the same split: the files go heaviest first (then by
+ * project and path) to the lightest shard so far. Within a shard Vitest's order stands: starting
+ * the heavy files first ran four runner suites side by side on CI's four CPUs, and slowed them.
  */
 export class WeightedSequencer extends BaseSequencer {
   override async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
@@ -32,10 +33,5 @@ export class WeightedSequencer extends BaseSequencer {
       if (lightest === shard.index - 1) mine.push(spec);
     }
     return mine;
-  }
-
-  /** Vitest's order (longest or largest first within a project), with the heavy files first. */
-  override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
-    return (await super.sort(files)).sort((a, b) => weight(b) - weight(a));
   }
 }
