@@ -35,30 +35,13 @@ for (const name of [
 }
 
 /**
- * Suites that drive real processes with timing-sensitive waits: Chromium, terminals, Fake
- * turns in worktrees, dev-server discovery and detached runner processes. They compete for
- * CPU and process start-up (PowerShell, netstat, tsx) and their waits time out on a loaded
- * machine, so they only run with `pnpm test:slow`, one file at a time per package.
+ * Suites that drive real processes with timing-sensitive waits: Fake turns in worktrees and
+ * detached runner processes. They compete for CPU and process start-up (PowerShell, tsx) and
+ * their waits time out on a loaded machine, so they only run with `pnpm test:slow`, one file at
+ * a time per package.
  */
-const RUNNER_PROCESS_TESTS = [
-  "test/browser-engine.test.ts",
-  "test/browser-agent.test.ts",
-  "test/browser-native.test.ts",
-  "test/browser-dialogs.test.ts",
-  "test/browser-listeners.test.ts",
-  "test/sessions.test.ts",
-  "test/pty.test.ts",
-];
-const SERVER_PROCESS_TESTS = [
-  "test/runner-lifecycle.test.ts",
-  "test/runner-e2e.test.ts",
-  "test/runner-link-process.test.ts",
-  "test/opencode-e2e.test.ts",
-  "test/restart-recovery.test.ts",
-  "test/browser.test.ts",
-  "test/browser-native.test.ts",
-];
-const DESKTOP_PROCESS_TESTS = ["test/relay-chromium.test.ts"];
+const RUNNER_PROCESS_TESTS = ["test/sessions.test.ts"];
+const SERVER_PROCESS_TESTS = ["test/runner-lifecycle.test.ts", "test/restart-recovery.test.ts"];
 
 /**
  * Server suites that start a real runner process with the Fake provider: they call
@@ -84,7 +67,6 @@ const SERVER_FRESH = needsFreshModules("apps/server").filter(
 /** Runner suites that build git worktrees and checkpoints, many per test. */
 const RUNNER_WORKTREE_TESTS = [
   "test/workspace.test.ts",
-  "test/workspace-base.test.ts",
   "test/workspace-fork.test.ts",
   "test/workspace-remove.test.ts",
   "test/workspace-clone.test.ts",
@@ -121,13 +103,7 @@ const SPAWNS_PROCESSES = { testTimeout: 40_000, hookTimeout: 60_000 };
 const CLOCK_SAMPLE = [
   "test/factory-loop.test.ts",
   "test/factory-policy.test.ts",
-  "test/factory-scout.test.ts",
-  "test/factory-reviewer-fallback.test.ts",
-  "test/factory-stalls.test.ts",
-  "test/factory-conflicts.test.ts",
   "test/factory-unattended.test.ts",
-  "test/factory-run-failed-inbox.test.ts",
-  "test/orchestration-digest.test.ts",
 ];
 const AROUND_MIDNIGHT = ["23:50", "00:05"].map((at) => ({
   extends: "./apps/server/vitest.config.ts",
@@ -211,12 +187,7 @@ const FAST = [
   "apps/web",
   "apps/cli",
   {
-    test: {
-      name: "@codeden/desktop",
-      root: "apps/desktop",
-      include: ["test/**/*.test.ts"],
-      exclude: [...configDefaults.exclude, ...DESKTOP_PROCESS_TESTS],
-    },
+    test: { name: "@codeden/desktop", root: "apps/desktop", include: ["test/**/*.test.ts"] },
   },
   {
     test: { name: "scripts", root: "scripts", include: ["**/*.test.mjs"], ...SPAWNS_PROCESSES },
@@ -274,19 +245,11 @@ const FAST = [
 ];
 
 /**
- * The real-browser and real-process suites: slow, and the main source of flaky failures, so
- * they are opt-in (`pnpm test:slow`, i.e. `vitest run --mode slow`) and not part of CI or the
- * release. Run them when working on the browser, terminals or the runner's processes.
+ * The real-process suites: slow, and the main source of flaky failures, so they are opt-in
+ * (`pnpm test:slow`, i.e. `vitest run --mode slow`) and not part of CI or the release. Run them
+ * when working on the runner's processes.
  */
 const SLOW = [
-  {
-    test: {
-      name: "@codeden/desktop (processes)",
-      root: "apps/desktop",
-      include: DESKTOP_PROCESS_TESTS,
-      fileParallelism: false,
-    },
-  },
   {
     test: {
       name: "@codeden/runner (processes)",
