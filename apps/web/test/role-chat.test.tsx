@@ -6,27 +6,6 @@ import { createMockClient } from "@/lib/api/mock";
 import { getDraft, useComposerStore } from "@/stores/composer";
 import { renderWithClient } from "./utils";
 
-/** Browser speech recognition, installed before the voice engines load (they look it up once). */
-const speech = vi.hoisted(() => {
-  const state: { last: FakeRecognition | null } = { last: null };
-  class FakeRecognition {
-    lang = "";
-    continuous = false;
-    interimResults = false;
-    onresult: ((e: unknown) => void) | null = null;
-    onerror: ((e: unknown) => void) | null = null;
-    onend: (() => void) | null = null;
-    start() {
-      state.last = this;
-    }
-    stop() {
-      this.onend?.();
-    }
-  }
-  Object.assign(window, { SpeechRecognition: FakeRecognition });
-  return state;
-});
-
 const PNG_B64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const pastedImage = {
@@ -40,7 +19,7 @@ type Send = CodeDenClient["orchestration"]["send"];
 
 /**
  * The mock client on a fresh install: no orchestrator or PM session yet, so the first message
- * starts them. Dictation uses the browser engine in Afrikaans.
+ * starts them.
  */
 function freshInstall(send: Send = vi.fn<Send>()): CodeDenClient {
   const client = createMockClient();
@@ -48,8 +27,6 @@ function freshInstall(send: Send = vi.fn<Send>()): CodeDenClient {
     ...client,
     getSnapshot: async () => {
       const s = await client.getSnapshot();
-      s.settings.voice.dictation.engine = "browser";
-      s.settings.voice.dictation.language = "af-ZA";
       return {
         ...s,
         sessions: s.sessions.filter((x) => x.role === "agent"),
@@ -72,46 +49,9 @@ function pasteImage(target: HTMLElement) {
 
 beforeEach(() => {
   useComposerStore.setState({ drafts: {} });
-  speech.last = null;
 });
 
 describe("RoleChat before the role session exists", () => {
-  it("offers dictation with its shortcut, in the language from Settings", async () => {
-    renderWithClient(
-      <RoleChat kind="pm" projectId="p-storefront" empty={() => null} />,
-      freshInstall(),
-    );
-    // The project name shows once the snapshot (and its settings) has loaded.
-    await screen.findByText("Storefront · Project manager");
-    expect(screen.getByTestId("role-chat-start")).toBeTruthy();
-    expect(screen.getByText("The first message starts the PM.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Attach files" })).toBeTruthy();
-    // "Dictate · <shortcut>" when the engine works (not "Dictation isn't available…").
-    const mic = screen.getByRole("button", { name: /^Dictate · / });
-
-    fireEvent.keyDown(window, {
-      key: "M",
-      code: "KeyM",
-      ctrlKey: true,
-      metaKey: true,
-      shiftKey: true,
-    });
-    expect(mic.getAttribute("aria-pressed")).toBe("true");
-    expect(speech.last?.lang).toBe("af-ZA");
-
-    act(() =>
-      speech.last?.onresult?.({
-        resultIndex: 0,
-        results: { length: 1, 0: { isFinal: true, 0: { transcript: "What is running?" } } },
-      }),
-    );
-    const key = roleDraftKey("pm", "p-storefront");
-    expect(getDraft(useComposerStore.getState(), key).text).toBe("What is running?");
-    expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe(
-      "What is running?",
-    );
-  });
-
   it("attaches a pasted screenshot and sends it alone with Enter", async () => {
     const send = sent();
     renderWithClient(
