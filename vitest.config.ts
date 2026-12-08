@@ -76,6 +76,10 @@ const SERVER_RUNNER_TESTS = readdirSync(join(SERVER_ROOT, "test"))
       (source.includes("startServer(") && !source.includes("runner: false"))
     );
   });
+/** The server's in-process suites that mock a module (see `mocksModules`). */
+const SERVER_MOCKS = mocksModules("apps/server").filter(
+  (file) => !SERVER_PROCESS_TESTS.includes(file) && !SERVER_RUNNER_TESTS.includes(file),
+);
 /** Runner suites that build git worktrees and checkpoints, many per test. */
 const RUNNER_WORKTREE_TESTS = [
   "test/workspace.test.ts",
@@ -135,10 +139,72 @@ const AROUND_MIDNIGHT = ["23:50", "00:05"].map((at) => ({
   },
 }));
 
+/**
+ * The in-process suites share their modules between the test files a worker runs instead of
+ * importing everything again for each file: importing was a third of `pnpm test`'s time, and
+ * the web suites run twice as fast. A file that changes a global or the environment puts it
+ * back (`afterEach`, `vi.unstubAllGlobals`, `vi.unstubAllEnvs`). The suites that start
+ * processes, move the clock or load Electron keep their isolation, and so do the files that
+ * mock a module (`mocksModules`).
+ */
+const SHARED_MODULES = { isolate: false };
+
+/**
+ * The test files under `<root>/test` that mock a module (`vi.mock`, `vi.doMock`). Sharing
+ * modules, a mock would reach the other files of its worker, and a module another file had
+ * already imported would not be mocked at all; so these run isolated, in a project of their
+ * own. Found by reading the files, so a new one lands there on its own.
+ */
+function mocksModules(root: string): string[] {
+  const dir = fileURLToPath(new URL(`./${root}/`, import.meta.url));
+  return testFiles(root).filter((file) =>
+    /\bvi\.(mock|doMock)\(/.test(readFileSync(join(dir, file), "utf8")),
+  );
+}
+
+/** The test files under `<root>/test`, as `test/...` paths. */
+function testFiles(root: string): string[] {
+  const dir = fileURLToPath(new URL(`./${root}/test/`, import.meta.url));
+  return readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .map((file) => `test/${file.replaceAll("\\", "/")}`)
+    .filter((file) => /\.test\.tsx?$/.test(file));
+}
+
+/**
+ * A suite as two projects: its files sharing modules, and the ones that mock a module isolated
+ * (`<name> (module mocks)`). The second also excludes every other file: a config it extends
+ * keeps its own `include`, which Vitest merges with this one.
+ */
+function sharedModules(name: string, root: string, more: { extends?: string } = {}) {
+  const mocks = mocksModules(root);
+  const others = testFiles(root).filter((file) => !mocks.includes(file));
+  return [
+    {
+      ...more,
+      test: {
+        name,
+        root,
+        exclude: [...configDefaults.exclude, ...mocks],
+        ...SHARED_MODULES,
+      },
+    },
+    {
+      ...more,
+      test: {
+        name: `${name} (module mocks)`,
+        root,
+        include: mocks,
+        exclude: [...configDefaults.exclude, ...others],
+      },
+    },
+  ];
+}
+
 /** The fast suites: `pnpm test`, CI and the release run these. */
 const FAST = [
-  "packages/*",
-  "apps/web",
+  { test: { name: "@codeden/contracts", root: "packages/contracts", ...SHARED_MODULES } },
+  ...sharedModules("@codeden/providers", "packages/providers"),
+  ...sharedModules("@codeden/web", "apps/web", { extends: "./apps/web/vitest.config.ts" }),
   "apps/cli",
   {
     test: {
@@ -172,7 +238,22 @@ const FAST = [
     test: {
       name: "@codeden/server",
       root: "apps/server",
-      exclude: [...configDefaults.exclude, ...SERVER_PROCESS_TESTS, ...SERVER_RUNNER_TESTS],
+      exclude: [
+        ...configDefaults.exclude,
+        ...SERVER_PROCESS_TESTS,
+        ...SERVER_RUNNER_TESTS,
+        ...SERVER_MOCKS,
+      ],
+      ...SPAWNS_PROCESSES,
+      ...SHARED_MODULES,
+    },
+  },
+  {
+    extends: "./apps/server/vitest.config.ts",
+    test: {
+      name: "@codeden/server (module mocks)",
+      root: "apps/server",
+      include: SERVER_MOCKS,
       ...SPAWNS_PROCESSES,
     },
   },
