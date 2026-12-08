@@ -3,6 +3,7 @@ import { availableParallelism, cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
+import { WeightedSequencer } from "./vitest.shards.ts";
 
 /**
  * Tests make temp folders under `os.tmpdir()` and compare paths the server and runner
@@ -354,6 +355,8 @@ export default defineConfig(async ({ mode }) => {
     test: {
       passWithNoTests: true,
       projects: mode === "slow" ? SLOW : FAST,
+      // CI's `--shard` split by weight, heavy files first (`vitest.shards.ts`).
+      sequence: { sequencer: WeightedSequencer },
     },
   };
 });
