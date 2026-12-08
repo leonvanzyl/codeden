@@ -33,6 +33,10 @@ export function AgentPicker({
 }) {
   const { providers, provider } = useSessionProvider(action);
   const custom = Boolean(action.provider || action.model || action.effort);
+  const turnedOff = useSnapshotData(
+    (s) => Boolean(action.provider && s.settings.providers.disabled.includes(action.provider)),
+    false,
+  );
   return (
     <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-border px-1 py-0.5">
       {provider ? (
@@ -68,6 +72,12 @@ export function AgentPicker({
         >
           Use the default agent
         </button>
+      )}
+      {turnedOff && (
+        <p className="w-full px-2 pb-1 text-3xs text-status-waiting" role="alert">
+          {action.provider} is turned off in Settings → Providers, so this automation's runs fail
+          until you turn it on or pick another agent.
+        </p>
       )}
     </div>
   );

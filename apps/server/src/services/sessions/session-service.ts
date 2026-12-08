@@ -54,7 +54,7 @@ import type { LaunchFork, SessionLauncher } from "./launcher";
 import type { Outbox } from "./outbox";
 import { isTransientRunnerError, isTurnRunningError, OutboxHolds } from "./outbox-holds";
 import { planModeUnsupported, readOnlyUnsupported } from "./permissions";
-import { autoOrder } from "./provider-order";
+import { AUTO_ORDER, autoOrder } from "./provider-order";
 import type { Answerer, QuestionBroker } from "./questions";
 import { applyPendingConfig, updateSession } from "./reconfigure";
 import type { SessionRepo, StoredStartMeta } from "./repo";
@@ -796,9 +796,12 @@ export class SessionService {
     }
     const configured = this.configuredProvider(req.role, projectDefault);
     if (configured) return configured;
-    const enabled = loaded.filter((id) => !disabled.includes(id));
-    const auto = autoOrder(enabled)[0] ?? (loaded.length === 0 ? "claude" : null);
-    if (auto && !disabled.includes(auto)) return auto;
+    // Before the runner has listed its providers, take the first preferred one that's switched
+    // on: a turned-off Claude must not read as "every provider is turned off".
+    const auto = autoOrder(loaded.length > 0 ? loaded : AUTO_ORDER).find(
+      (id) => !disabled.includes(id),
+    );
+    if (auto) return auto;
     throw badRequest(
       "Every provider is turned off in Settings → Providers. Turn one on to start a session.",
       "provider_disabled",
