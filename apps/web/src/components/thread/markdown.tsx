@@ -48,7 +48,7 @@ export const Markdown = memo(function Markdown(props: {
   }, [Loaded]);
   if (Loaded) return <Loaded {...props} />;
   return (
-    <div className={cn("markdown whitespace-pre-wrap break-words", props.className)}>
+    <div className={cn("markdown whitespace-pre-wrap wrap-break-word", props.className)}>
       {props.children}
     </div>
   );
