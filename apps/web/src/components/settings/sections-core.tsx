@@ -9,6 +9,7 @@ import { AUTONOMY } from "@/components/thread/autonomy";
 import { Switch } from "@/components/ui/switch";
 import { useSetupStatus, useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import { useLayoutStore } from "@/stores/layout";
 import { type ThemePreference, useThemeStore } from "@/stores/theme";
 import { AgentEnvironmentSettings } from "./agent-environment";
 import { CustomModelSettings } from "./custom-models";
@@ -22,6 +23,8 @@ export function GeneralSettings() {
   const { settings, update } = useSettings();
   const preference = useThemeStore((s) => s.preference);
   const setPreference = useThemeStore((s) => s.setPreference);
+  const systemUsage = useLayoutStore((s) => s.systemUsageVisible);
+  const setSystemUsage = useLayoutStore((s) => s.setSystemUsageVisible);
   return (
     <>
       <SettingsSection title="Appearance">
@@ -37,6 +40,16 @@ export function GeneralSettings() {
               { value: "light", label: "Light" },
               { value: "system", label: "System" },
             ]}
+          />
+        </SettingRow>
+        <SettingRow
+          label="System usage"
+          help="CPU, memory and GPU load at the foot of a session's side panel."
+        >
+          <Switch
+            checked={systemUsage}
+            aria-label="Show system usage"
+            onCheckedChange={setSystemUsage}
           />
         </SettingRow>
       </SettingsSection>

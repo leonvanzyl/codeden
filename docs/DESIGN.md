@@ -901,7 +901,7 @@ Detailed, trustworthy reports on spend and usage across every provider, project 
   - the voice button, with live dictation text under the message (§11.3)
   - **follow-up chips** after a turn completes (§7.5)
 - **New session.** Opens a draft in the centre that looks and works like a session, with the same composer (pickers, attachments, `@` and `/` from the project folder and the chosen provider, send keys) and the optional work key behind the header's ⋯. Nothing is created until the first send, which starts the session (`POST /api/sessions`, with the duplicate-work check of §8.4 shown inline); the draft then becomes that session in place. An unsent draft (text, options, work key) is kept in the browser per project.
-- **Right panel** (tabs): diff, files, browser, terminal, issue/PR, session details. A bottom terminal drawer is optional.
+- **Right panel** (tabs): diff, files, browser, terminal, issue/PR, session details. A bottom terminal drawer is optional. A thin **System** strip at the panel's foot shows this computer's CPU, memory and (NVIDIA, through `nvidia-smi`) GPU load from `GET /api/system/usage` (`SystemUsage`), polled every 5 s only while it shows and the tab is visible; the server caches a sample for 2 s. It can be hidden there or in Settings › General (a per-browser layout choice).
 - **Global:** command palette, keyboard shortcuts, settings, light and dark themes.
 - **Transcript search.**
   - **In the palette.** From three characters on, the command palette adds a **Transcripts** group under the session matches, with the five newest. Each hit shows the session, project, role, archived state, a highlighted snippet and the time.
