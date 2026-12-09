@@ -73,13 +73,11 @@ export function GeneralSettings() {
           />
         </SettingRow>
       </SettingsSection>
-      <SettingsSection
-        title="Agent sessions"
-        description="What CodeDen does by itself to keep agent sessions going."
-      >
+      <SettingsSection title="Agent sessions" description="Keep agent sessions going on their own.">
         <SettingRow
           label="Pass on pull request feedback"
-          help="In sessions you start, tells the agent when its pull request's checks fail, a reviewer requests changes or it has merge conflicts. Once per commit, up to three times per pull request. The project manager follows up on work it started."
+          help="Tell the agent when its pull request fails checks, gets review comments or conflicts."
+          hint="In sessions you start, tells the agent when its pull request's checks fail, a reviewer requests changes or it has merge conflicts. Once per commit, up to three times per pull request. The project manager follows up on work it started."
         >
           <Switch
             checked={settings.sessions.prFeedback}
@@ -88,7 +86,8 @@ export function GeneralSettings() {
         </SettingRow>
         <SettingRow
           label="Retry after passing failures"
-          help="When a turn fails because the API was overloaded or the connection dropped, continue after 20 s, 90 s and 5 min; after a usage limit, continue once it resets. Applies to every agent session."
+          help="Carry on after an overloaded API, a dropped connection or a usage limit."
+          hint="When a turn fails because the API was overloaded or the connection dropped, continue after 20 s, 90 s and 5 min; after a usage limit, continue once it resets. Applies to every agent session."
         >
           <Switch
             checked={settings.sessions.autoRetry}
@@ -122,7 +121,8 @@ export function GeneralSettings() {
       </SettingsSection>
       <SettingsSection
         title="Worktrees"
-        description="Archiving a session removes its worktree unless it has uncommitted changes. Branches and checkpoints are kept, and a cleaned-up worktree is recreated when you message the session again."
+        description="Each session's own copy of your project, and when to tidy them up."
+        hint="Archiving a session removes its worktree unless it has uncommitted changes. Branches and checkpoints are kept, and a cleaned-up worktree is recreated when you message the session again."
       >
         <SettingRow
           label="Clean up inactive worktrees"

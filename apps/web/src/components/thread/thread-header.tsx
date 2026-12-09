@@ -9,7 +9,6 @@ import {
   ClipboardCopy,
   Copy,
   FileDown,
-  FolderTree,
   GitBranch,
   GitFork,
   MoreHorizontal,
@@ -39,7 +38,7 @@ import { SessionCostChip } from "@/components/usage/session-cost";
 import { useClient } from "@/lib/api";
 import { copyWithFeedback } from "@/lib/copy";
 import { forkOriginLabel, isHandoff, isReview } from "@/lib/fork-origin";
-import { statusLabel } from "@/lib/format";
+import { statusLabel, statusTone } from "@/lib/format";
 import { useProject, useSession } from "@/lib/queries";
 import { MARKDOWN_HINT, useSessionActions } from "@/lib/session-actions";
 import { hasRightPanel } from "@/lib/session-workspace";
@@ -97,9 +96,11 @@ function ForkedFromChip({ origin, className }: { origin: ForkOrigin; className?:
 }
 
 /**
- * Top bar of a thread: title, status, branch, worktree, cost and actions. The model and the
- * permission level live under the message box (the composer), not here, so they aren't shown
- * twice.
+ * Top bar of a thread: title, status, branch, cost and icon actions with tooltips. The status
+ * is spelled out only when it needs you (waiting, failed) or the session is archived; the dot
+ * says the rest, with the word in its tooltip. The worktree and the rest of the session's
+ * facts are in Session details. The model and the permission level live under the message box
+ * (the composer), not here, so they aren't shown twice.
  */
 export function ThreadHeader({ session, running }: { session: Session; running: boolean }) {
   const client = useClient();
@@ -116,6 +117,8 @@ export function ThreadHeader({ session, running }: { session: Session; running: 
   // The orchestrator and the PMs start over instead of being archived (§8.1).
   const fresh = useStartFresh(session, running);
 
+  const tone = statusTone[session.status];
+  const loud = tone === "waiting" || tone === "failed" || Boolean(session.archivedAt);
   const title =
     session.role === "orchestrator"
       ? "Orchestrator"
@@ -127,7 +130,9 @@ export function ThreadHeader({ session, running }: { session: Session; running: 
     <header className="@container flex h-12 shrink-0 items-center gap-2.5 border-b border-border px-4">
       <MobileNavButton />
       {session.role === "agent" ? (
-        <StatusDot status={session.status} />
+        <span title={statusLabel[session.status]} className="flex">
+          <StatusDot status={session.status} />
+        </span>
       ) : (
         <RoleBadge role={session.role} short />
       )}
@@ -142,15 +147,20 @@ export function ThreadHeader({ session, running }: { session: Session; running: 
           </Link>
         )}
         <h1 className="min-w-0 truncate text-[14px] font-medium">{title}</h1>
-        <span
-          className={cn(
-            "shrink-0 text-2xs",
-            session.status === "waiting" ? "text-status-waiting" : "text-muted-foreground",
-          )}
-        >
-          {statusLabel[session.status]}
-          {session.archivedAt && " · Archived"}
-        </span>
+        {loud && (
+          <span
+            className={cn(
+              "shrink-0 text-2xs",
+              tone === "waiting"
+                ? "text-status-waiting"
+                : tone === "failed"
+                  ? "text-status-failed"
+                  : "text-muted-foreground",
+            )}
+          >
+            {session.archivedAt ? "Archived" : statusLabel[session.status]}
+          </span>
+        )}
       </div>
 
       <div className="ml-1 hidden min-w-0 shrink items-center gap-1.5 overflow-hidden @[36rem]:flex">
@@ -161,22 +171,6 @@ export function ThreadHeader({ session, running }: { session: Session; running: 
             title={`Base: ${session.baseBranch ?? "main"}`}
           >
             {session.branch}
-          </Chip>
-        )}
-        {session.worktreePath && (
-          <Chip
-            className={cn(
-              "hidden @[70rem]:inline-flex",
-              session.worktreeRemovedAt && "border-dashed opacity-60",
-            )}
-            icon={<FolderTree />}
-            title={
-              session.worktreeRemovedAt
-                ? `Worktree cleaned up. It's recreated from ${session.branch ?? "its branch"} when you send a message.`
-                : session.worktreePath
-            }
-          >
-            {session.worktreePath.split(/[\\/]/).at(-1)}
           </Chip>
         )}
         {session.forkedFrom && (
@@ -191,15 +185,21 @@ export function ThreadHeader({ session, running }: { session: Session; running: 
 
       <div className="ml-auto flex shrink-0 items-center gap-0.5">
         {running && (
-          <Button
-            size="xs"
-            variant="outline"
-            className="mr-1 gap-1.5"
-            onClick={() => stop.mutate()}
-            disabled={stop.isPending}
-          >
-            <Square className="size-2.5 fill-current" /> Stop
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                className="text-muted-foreground hover:text-status-failed"
+                onClick={() => stop.mutate()}
+                disabled={stop.isPending}
+                aria-label="Stop turn"
+              >
+                <Square className="size-3 fill-current" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Stop the turn · Ctrl .</TooltipContent>
+          </Tooltip>
         )}
         <Tooltip>
           <TooltipTrigger asChild>
