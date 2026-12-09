@@ -1,7 +1,7 @@
 import type { Session, UserInputInit } from "@codeden/contracts";
 import { useMutation } from "@tanstack/react-query";
 import { Archive, ArrowUp, ListPlus, Square, Zap } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
+import { type KeyboardEvent, memo, type ReactNode, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -219,7 +219,7 @@ export function Composer({
 }
 
 /** The composer of a session: sends, queues or steers, stops a turn, and edits its options. */
-export function SessionComposer({
+export const SessionComposer = memo(function SessionComposer({
   session,
   running,
   checking = false,
@@ -287,4 +287,4 @@ export function SessionComposer({
       onStop={() => stop.mutate()}
     />
   );
-}
+});

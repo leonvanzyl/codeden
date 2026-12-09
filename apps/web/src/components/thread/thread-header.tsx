@@ -20,6 +20,7 @@ import {
   Workflow,
   X,
 } from "lucide-react";
+import { memo } from "react";
 import { toast } from "sonner";
 import { StatusDot } from "@/components/common/status-dot";
 import { ReadOnlyBadge, RoleBadge } from "@/components/orchestration/role-badge";
@@ -102,7 +103,13 @@ function ForkedFromChip({ origin, className }: { origin: ForkOrigin; className?:
  * facts are in Session details. The model and the permission level live under the message box
  * (the composer), not here, so they aren't shown twice.
  */
-export function ThreadHeader({ session, running }: { session: Session; running: boolean }) {
+export const ThreadHeader = memo(function ThreadHeader({
+  session,
+  running,
+}: {
+  session: Session;
+  running: boolean;
+}) {
   const client = useClient();
   const project = useProject(session.projectId);
   const layout = useLayoutStore();
@@ -367,4 +374,4 @@ export function ThreadHeader({ session, running }: { session: Session; running: 
       </div>
     </header>
   );
-}
+});
