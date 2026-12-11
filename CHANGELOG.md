@@ -6,6 +6,16 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.7.19] - 2026-12-11
+
+### Added
+
+- **Select inbox items and dismiss them together.** **Select** in the inbox header puts a checkbox on each item, with **Select all** for the view and **Dismiss N** for the ones you picked, with Undo for a few seconds. Unlike **Dismiss N** for the whole view, picked items go even when they're high priority, such as stuck work, escalations or passed limits from a long-running dark factory. Questions, approvals and other items that need an answer can't be picked.
+
+### Fixed
+
+- **CodeDen opens straight away.** The desktop window used to stay hidden while the server started and then show a black screen until the app had loaded. It now opens at once on a loading screen with the CodeDen mark, in your light or dark theme, and the same screen stays until the app appears, in the browser too. The app's code is also cached between starts, so every start after the first loads noticeably faster.
+
 ## [0.7.18] - 2026-12-09
 
 ### Changed
