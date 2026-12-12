@@ -40,8 +40,10 @@ const ALLOW: PolicyDecision = { kind: "allow" };
  * - supervised -> every edit and command goes to the user, plus anything risky
  * - auto       -> only risky calls go to the user
  * - full       -> only writes outside the worktree go to the user
+ * - unrestricted -> nothing goes to the user; only read-only refusals remain
  * Asks that come from the user's own OpenCode rules (subagents, skills, MCP tools, `.env`
- * reads) go to the user unless the classifier clears them.
+ * reads) go to the user unless the classifier clears them. Child sessions (subagents) share
+ * the parent's policy: their asks arrive on the same event stream and are decided here.
  */
 export class OpenCodePolicy {
   private readonly sessionAllow = new Set<string>();
@@ -71,6 +73,11 @@ export class OpenCodePolicy {
   }
 
   decide(call: PermissionCall): PolicyDecision {
+    const decision = this.judge(call);
+    return decision.kind === "ask" && this.autonomy === "unrestricted" ? ALLOW : decision;
+  }
+
+  private judge(call: PermissionCall): PolicyDecision {
     const { request } = call;
     // A remembered approval never overrides read-only.
     if (!this.isReadOnly && this.sessionAllow.has(this.key(call))) return ALLOW;

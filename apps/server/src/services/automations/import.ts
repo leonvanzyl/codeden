@@ -126,7 +126,8 @@ export function previewFile(file: AutomationImportFile): AutomationImportPreview
         : automation.action.type === "triage"
           ? automation.action.policy?.autonomy
           : undefined;
-    return { fileName: file.name, automation, error: null, fullPermissions: autonomy === "full" };
+    const fullPermissions = autonomy === "full" || autonomy === "unrestricted";
+    return { fileName: file.name, automation, error: null, fullPermissions };
   } catch (error) {
     return fail(errorMessage(error));
   }
