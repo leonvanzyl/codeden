@@ -546,6 +546,8 @@ describe("api schemas", () => {
       items: [],
     });
     roundTrip(UiServerMessage, { type: "hello", protocolVersion: 1, serverVersion: "0", seq: 0 });
+    roundTrip(UiServerMessage, { type: "browser", sessionId: "s1", acting: true });
+    expect(UiServerMessage.safeParse({ type: "browser", sessionId: "s1" }).success).toBe(false);
   });
 
   it("defaults setup to not completed", () => {
