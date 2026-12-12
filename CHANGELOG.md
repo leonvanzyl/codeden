@@ -6,6 +6,18 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.7.20] - 2026-12-12
+
+### Added
+
+- **The browser panel opens when an agent starts using it.** The first time an agent drives a session's browser, for example to try the app it's building, the right panel slides open on the Browser tab so you can watch. It happens once per session: close the panel and it stays closed. The right panel now slides in whenever it opens.
+- **Local dictation on your graphics card.** Local (Whisper) now runs on the graphics card: Metal on Apple silicon, and on Windows and Linux any card with a Vulkan driver (NVIDIA, AMD, Intel). Phrases come back in a fraction of a second instead of seconds. CodeDen checks each model once in a separate process and falls back to the processor when there is no usable card or the card fails. Settings shows where the model runs and how long a phrase takes.
+- **Large v3 Turbo for local dictation.** A much more accurate Whisper model (547 MB, many languages) joins the picker. The model marked recommended is now the most accurate one that is fast enough on your machine, and first-run setup starts with it.
+
+### Changed
+
+- **Local dictation spells your project's words.** Before each phrase, local Whisper is told the project's name, its well-known packages (written as you'd write them, like "TanStack Query" or "Zod"), its scripts, common coding terms, identifiers and file names from the session's recent messages, and the text you've already written. Technical terms come out right far more often.
+
 ## [0.7.19] - 2026-12-11
 
 ### Added
