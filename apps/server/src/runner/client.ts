@@ -378,7 +378,11 @@ export class RunnerClient {
             return;
           }
           if (msg.type === "mcp.request" || msg.type === "mcp.cancel" || msg.type === "mcp.ack") {
-            if (welcomed) mcp?.receive(msg);
+            if (!welcomed) return;
+            // Events are stored before an MCP request that came after them is answered.
+            this.intake.flush();
+            if (transport && this.dropped.has(transport)) return;
+            mcp?.receive(msg);
             return;
           }
           this.handle(msg, settle);
