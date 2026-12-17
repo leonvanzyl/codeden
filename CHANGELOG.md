@@ -6,6 +6,112 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.13.2] - 2026-12-13
+
+### Changed
+
+- **The factory timeline comes first.** The project overview now shows the factory above the Now and Next activity cards.
+
+### Fixed
+
+- **Faster factory merges.** Projects without applicable CI checks can merge as soon as the other checks pass. Busy factories check pull requests in batches, keep independent work moving past conflicts and alert running builders when a merge touches their work.
+
+## [0.13.1] - 2026-12-13
+
+### Added
+
+- **The factory crew has a voice.** Turn on sound in the 3D room to hear quiet typing, footsteps and little reactions from the characters on screen. Select a character to hear its greeting.
+
+### Fixed
+
+- **Factories resume pull requests that stopped because the repository had no CI.** CodeDen rechecks them on the next active cycle, clears the outdated inbox alert and skips CI when no checks apply. All other merge requirements still apply.
+
+## [0.13.0] - 2026-12-13
+
+### Added
+
+- **Test the merged app locally.** Open Test app from the project, pipeline or 3D factory. CodeDen runs a separate checkout of the GitHub default branch, follows merges and restarts the app. It only fast-forwards your original checkout when the tracking branch is clean.
+
+### Changed
+
+- **The scout plans beyond open pull requests.** It can file dependent issues, refill a low backlog after a merge and start independent work in parallel. The factory shows what is holding up progress and flags repeated empty rounds in the inbox.
+- **Choose speed wherever you choose a model.** Use the lightning bolt for faster tiers on supported models, including project and provider defaults, factory agents, automations and reviews. A different model or fallback provider never inherits an unrelated paid tier.
+
+### Fixed
+
+- **Factories can merge on repositories without CI.** CodeDen checks branch rules and workflows when no checks appear, retries delayed checks and puts missing requirements or unavailable status in the inbox. Other merge requirements still apply.
+
+## [0.12.0] - 2026-12-13
+
+### Added
+
+- **App preview on the factory floor.** Watch an agent test your app on the Workshop screen. Click the screen to follow another session, inspect the full image or look back through the project's 24 latest factory browser screenshots.
+- **Optional factory sounds.** Turn on the speaker beside Fit for soft cues when a task changes hands, merges or needs you. Sound starts off and the floor remembers your choice on this device.
+
+### Changed
+
+- **More expressive factory crews.** Agents turn through corners, give each other room, glance at passing teammates and bounce gently when they land. At their desks they pause to read, nod or take a sip between tasks.
+- **More room for the factory.** Floor opens with a compact header and one bottom toolbar for Crew, App preview, PM chat, sounds and Fit. Open the three-dot menu for storeys, full screen and factory controls.
+- **A brighter workshop and lookout.** New windows, strip lights, floor markings and steel frames make each station easier to see. The big screen casts light onto nearby surfaces and agents as the app changes.
+- **Follow work through the factory.** The Board and the project diagram highlight active steps, show which work is waiting and animate issue numbers as tasks change stages. Reduced motion keeps the indicators still.
+
+## [0.11.0] - 2026-12-13
+
+### Added
+
+- Follow the agent in the Browser tab with a moving pointer, click feedback and live action labels. The panel follows the agent across tabs and keeps the pointer out of its screenshots.
+- Choose a speed beside reasoning effort in the session model picker when Codex or Claude Code offers faster responses for that model. Faster speeds may cost more.
+
+### Changed
+
+- **Antigravity CLI replaces Gemini CLI as a coding agent.** Install `agy` 1.5.30 or newer, run `agy login` and choose Antigravity CLI in CodeDen. Update any project defaults that still name `gemini` to `antigravity`. Gemini image generation is unchanged.
+- The project overview and settings now show all four project modes, highlight the current one and explain what it does. Choose a mode to review the change before switching.
+
+### Removed
+
+- **A quieter sidebar.** The green Ready indicator is gone from both sidebar sizes. Connection problems still appear in the footer.
+
+## [0.10.0] - 2026-12-13
+
+### Added
+
+- Reuse private Upstash Boxes for trusted projects. Personal tasks and trusted factory builds use separate pools with fresh checkouts, verified backups and limits.
+- Sign in to Codex on the Box from a task, choose subscription billing, and manage accounts, runner health and recent releases in Storage & runners.
+- Run CodeDen under a service manager with `codeden serve` and check it with `codeden status`.
+
+## [0.9.0] - 2026-12-13
+
+### Added
+
+- **Keep a task when you delete its Upstash Box.** In Settings → Storage & runners, back up an idle task to the server. CodeDen checks a trial restore before deleting the Box. Restore on a fresh Box from Settings or by sending a message.
+- **See cloud usage and capacity limits.** Storage shows server backup size and available provider counters for current Boxes alongside the monthly estimate. If the account is full, CodeDen explains that paused Boxes still count.
+- **Sign in to Codex on a private Upstash Box.** Enable device sign-in in Storage & runners, then follow the terminal instructions for the named Box. CodeDen waits for approval before starting your task. Unattended jobs use delegated provider credentials.
+
+### Changed
+
+- **Run factory audits on the assigned runner.** Remote builds must pass the configured audit on a clean checkout at the pull request revision. The factory accounts for runner credentials and capacity, pauses finished Boxes and can automatically back up and delete clean ones when enabled.
+- **Protect active runners.** CodeDen checks for a competing server using the same home and locks each remote Box connection. Storage keeps observed monthly compute usage across Box deletion and flags incomplete billing data.
+
+## [0.8.0] - 2026-12-13
+
+### Changed
+
+- CodeDen now releases verified clean worktrees after a day of inactivity or 30 minutes after merge, including on existing installations. Pin work, review storage, save changes and restore the exact revision in Settings → Storage & runners.
+- Finish a task without hiding its conversation, start a follow-up from the latest default branch, and run Factory reviews in isolated checkouts.
+- Set disk and runner limits, pause idle sandboxes, and optionally require Docker or experimental Upstash Box execution for every role.
+
+## [0.7.21] - 2026-12-13
+
+### Added
+
+- **Check for CLI updates in Settings → Providers.** CodeDen flags new releases of Claude Code, Codex, OpenCode and Gemini CLI. The model picker links to available updates. Review the installation path and command before updating, then CodeDen verifies the version and refreshes your models. Cursor has a separate **Check and update** action. Turning off updates in General also turns off CLI checks.
+
+### Changed
+
+- **A clearer workspace.** Start a session from the sidebar, pick a task suggestion, switch between comfortable and compact layouts, or focus on the conversation. The Orchestrator groups pending decisions, active work, recent completions and scheduled runs above the chat.
+- **Models and providers.** See recent models with favourites, preview effort levels and undo model visibility changes. Provider status, CLI versions and updates share one list, with newly detected models shown after an update.
+- **Review work at a glance.** Approvals show the exact command and separate one-time approval from session permissions. The Factory board has a collapsible decision queue, roomier cards and a focus view.
+
 ## [0.7.20] - 2026-12-12
 
 ### Added

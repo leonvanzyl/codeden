@@ -6,6 +6,7 @@ import {
   ErrorInfo,
   GitHubIssueRef,
   Id,
+  ModelSpeed,
   ProviderId,
   ReasoningEffort,
   Role,
@@ -98,6 +99,8 @@ export const UpdateProjectRequest = z.object({
   defaultModel: z.string().trim().min(1).max(200).nullable().optional(),
   /** The effort that goes with the default model (`Project.defaultEffort`). */
   defaultEffort: ReasoningEffort.nullable().optional(),
+  /** Speed for the project default model. */
+  defaultSpeed: ModelSpeed.nullable().optional(),
   autonomy: AutonomyLevel.nullable().optional(),
   timezone: z.string().nullable().optional(),
   defaultBranch: z.string().nullable().optional(),
@@ -164,6 +167,8 @@ export type StartWorkspaceRequest = z.infer<typeof StartWorkspaceRequest>;
 
 /** `POST /api/sessions`: start agent work, with the §8.4 conflict check built in. */
 export const StartSessionRequest = z.object({
+  /** Explicit subscription choice pins this task to device sign-in through restores. */
+  useSubscription: z.boolean().optional(),
   /** Null only for the orchestrator. */
   projectId: Id.nullable(),
   role: Role.default("agent"),
@@ -171,6 +176,8 @@ export const StartSessionRequest = z.object({
   provider: z.union([z.literal("auto"), ProviderId]).optional(),
   model: z.string().min(1).optional(),
   effort: ReasoningEffort.optional(),
+  /** Explicit speed on a model that offers speed selection. */
+  speed: ModelSpeed.nullable().optional(),
   autonomy: AutonomyLevel.optional(),
   /**
    * Start in plan mode: the agent explores and proposes a plan, and implements only once the
@@ -280,6 +287,8 @@ export const HandoffSessionRequest = z.object({
   model: z.string().trim().min(1).nullable().optional(),
   /** The reasoning effort, chosen the same way as `model`. */
   effort: ReasoningEffort.nullable().optional(),
+  /** Keep the speed only for the same provider and model. */
+  speed: ModelSpeed.nullable().optional(),
   /** Defaults to the source's title followed by "(to <provider>)". */
   title: z.string().trim().min(1).max(200).optional(),
   /** What the new session should do next, added to the brief; "continue" when omitted. */
@@ -311,6 +320,8 @@ export const ReviewSessionRequest = z.object({
   model: z.string().trim().min(1).nullable().optional(),
   /** The reasoning effort, chosen the same way as `model`. */
   effort: ReasoningEffort.nullable().optional(),
+  /** Keep the speed only for the same provider and model. */
+  speed: ModelSpeed.nullable().optional(),
   /** Defaults to "Review: " followed by the source's title. */
   title: z.string().trim().min(1).max(200).optional(),
   /** What the reviewer should look at most closely, added to the brief. */
@@ -597,14 +608,14 @@ export type InboxCounts = z.infer<typeof InboxCounts>;
 
 /**
  * A first-run check (§14): the agent CLIs (`claude`, `codex`, `opencode`, `cursor`: the Cursor
- * CLI, `agent`; `gemini`: Gemini CLI), then `gh`, `git`, the browser and Node.js.
+ * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`), then `gh`, `git`, the browser and Node.js.
  */
 export const SetupToolId = z.enum([
   "claude",
   "codex",
   "opencode",
   "cursor",
-  "gemini",
+  "antigravity",
   "gh",
   "git",
   "browser",
@@ -614,9 +625,9 @@ export type SetupToolId = z.infer<typeof SetupToolId>;
 
 /**
  * Setup checks whose sign-in command the UI can run in its embedded terminal (`cursor` runs
- * `agent login`; `gemini` runs `gemini`, which asks how to sign in when it has no login).
+ * `agent login`; `antigravity` runs `agy login`).
  */
-export const LoginToolId = z.enum(["claude", "codex", "opencode", "cursor", "gemini", "gh"]);
+export const LoginToolId = z.enum(["claude", "codex", "opencode", "cursor", "antigravity", "gh"]);
 export type LoginToolId = z.infer<typeof LoginToolId>;
 
 /** A command the UI runs in its embedded terminal to fix a check (§14 step 3). */
@@ -753,6 +764,31 @@ export const FsListResponse = z.object({
   truncated: z.boolean(),
 });
 export type FsListResponse = z.infer<typeof FsListResponse>;
+
+/** A single new directory in an existing parent, portable across supported platforms. */
+export const FolderName = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine(
+    (name) =>
+      name === name.trim() &&
+      !name.endsWith(".") &&
+      !/[<>:"/\\|?*]/.test(name) &&
+      !Array.from(name).some((c) => c.charCodeAt(0) < 32) &&
+      !/^(?:\.git|con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name),
+    "Enter a valid folder name, not a path or a reserved name",
+  );
+
+/** `POST /api/fs/mkdir`: create exactly one directory, without overwriting anything. */
+export const FsCreateDirectoryRequest = z.object({
+  parent: z.string().min(1),
+  name: FolderName,
+});
+export type FsCreateDirectoryRequest = z.infer<typeof FsCreateDirectoryRequest>;
+
+export const FsCreateDirectoryResponse = z.object({ path: z.string() });
+export type FsCreateDirectoryResponse = z.infer<typeof FsCreateDirectoryResponse>;
 
 /** Roots the config-file API may touch (§12.4): a project checkout or a provider's home. */
 export const FileRoot = z.enum(["project", "claude", "codex"]);

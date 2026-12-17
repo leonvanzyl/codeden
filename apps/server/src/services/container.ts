@@ -15,9 +15,11 @@ import { reportedCommands } from "./agent-config/slash-commands";
 import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
 import { BrowserService } from "./browser/browser-service";
+import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
+import { runnerAudit } from "./factory/runner-audit";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
 import { createGitBroker, type GitBroker } from "./git-broker";
@@ -32,6 +34,8 @@ import {
   OrchestrationService,
 } from "./orchestration/orchestration-service";
 import type { AutomationPort, GithubPort } from "./orchestration/ports";
+import { Checkout } from "./preview/checkout";
+import { FactoryPreviews } from "./preview/preview";
 import { ProjectService } from "./projects/project-service";
 import { ProjectRedetector } from "./projects/redetector";
 import { ProviderHistoryService } from "./providers/history";
@@ -55,11 +59,13 @@ import { QueueService } from "./sessions/queue";
 import { SessionRecovery } from "./sessions/recovery";
 import { SessionRepo } from "./sessions/repo";
 import { SessionService } from "./sessions/session-service";
+import { StorageMeter } from "./sessions/storage-meter";
 import { UnwatchedApprovals, type UnwatchedApprovalsDeps } from "./sessions/unwatched-approvals";
 import { WorktreeCleanup, type WorktreeCleanupDeps } from "./sessions/worktree-cleanup";
 import { ClaudeSdkService } from "./setup/claude-sdk";
 import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
+import { CliUpdateService } from "./updates/cli-updates";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
 import { type SelfUpdateHost, UpdateService, type Updates } from "./updates/service";
@@ -176,6 +182,7 @@ export interface AppServices {
   localStt: LocalSttService;
   /** Update checks and one-click self-update (§16; the desktop app's own updater, §17). */
   updates: Updates;
+  cliUpdates: CliUpdateService;
   setup: SetupService;
   /** Claude Code support: the Claude Agent SDK, installed on demand (§14). */
   claudeSdk: ClaudeSdkService;
@@ -192,6 +199,7 @@ export interface AppServices {
   automations: AutomationService;
   /** Autonomy modes and the dark-factory loop (§10.1). */
   factory: FactoryService;
+  previews: FactoryPreviews;
   /** Session archive and worktree cleanup (§9). */
   worktreeCleanup: WorktreeCleanup;
   /** Denies approvals nobody is there to answer, so unattended work never waits forever. */
@@ -251,7 +259,22 @@ export function createServices(opts: ServicesOptions): AppServices {
   const gitBroker =
     opts.gitBroker ??
     createGitBroker({ exec, token: async () => (await github.auth.token())?.value ?? null });
+  const meter = new StorageMeter(opts.paths.home);
   const launcher = new SessionLauncher({
+    allocated: (path) => meter.invalidate(path),
+    beforeAllocate: async () => {
+      const policy = opts.settings.get().worktrees;
+      if (!(await meter.blocked(policy))) return;
+      await worktreeCleanup.sweep();
+      await meter.refresh();
+      const reason = await meter.blocked(policy);
+      if (reason)
+        throw new ServiceError(
+          503,
+          "workspace_limit",
+          `${reason}. Open Settings → Storage & runners to free space.`,
+        );
+    },
     repo: sessionRepo,
     projects,
     runner: opts.runner,
@@ -406,6 +429,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   });
   const providerHistory = new ProviderHistoryService({ db: opts.db, runner: opts.runner, runners });
   const worktreeCleanup = new WorktreeCleanup({
+    meter,
     repo: sessionRepo,
     projects,
     runner: opts.runner,
@@ -413,12 +437,22 @@ export function createServices(opts: ServicesOptions): AppServices {
     store: opts.store,
     settings: () => opts.settings.get(),
     stopSession: (id) => (sessions as SessionService).stop(id),
+    hasLease: (id) =>
+      sessions.isDelivering(id) || sessions.hasOutbox(id) || checksLoop.isRunning(id),
+    restore: async (id) => {
+      await launcher.restoreWorktree(sessionRepo.get(id));
+    },
+    home: opts.paths.home,
     sandboxes,
     inbox,
     ...opts.worktreeCleanup,
     log: opts.log,
   });
+  const previews = new FactoryPreviews(projects, new Checkout(opts.paths.home, exec));
   const factory = new FactoryService({
+    onMerged: (id) => previews.merged(id),
+    placement: (project, id, trusted) =>
+      sandboxes.pools.capacity(project, sandboxes.target(project), id, trusted),
     db: opts.db,
     store: opts.store,
     projects,
@@ -432,7 +466,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     exec,
     github: factoryGithub,
     complete: (job, system, prompt) => utility.complete(job, system, prompt),
-    archiveSession: (id) => worktreeCleanup.archive(id),
+    runnerAudit: runnerAudit(sessionRepo, runners, sandboxes),
+    archiveSession: (id) => worktreeCleanup.archiveFactory(id),
     options: opts.factory,
     log: opts.log,
   });
@@ -487,6 +522,14 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     updates: createUpdates(opts),
+    cliUpdates: new CliUpdateService({
+      setup,
+      exec,
+      home: userHome,
+      enabled: () =>
+        opts.settings.get().updates.mode !== "off" && process.env.CODEDEN_UPDATE_CHECK !== "0",
+      fetch: opts.updates?.fetch,
+    }),
     images: new ImageService({
       registry: opts.imageEngines ?? defaultImageEngines(opts.secrets),
       settings: opts.settings,
@@ -521,6 +564,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     claudeSdk,
     usage,
     factory,
+    previews,
     worktreeCleanup,
     unwatchedApprovals,
     generatedImages: new GeneratedImages({
