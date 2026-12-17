@@ -90,7 +90,8 @@ export class OpenCodePolicy {
       case "read":
         return this.gate(this.firstRisk(request.resources, classifyRead), undefined, true);
       default:
-        // Subagents, skills and MCP tools touch no path CodeDen could guard.
+        // Subagents, skills and MCP tools name no path to judge: Unrestricted lets them run, as
+        // Claude's and ACP agents' policies let unknown MCP tools run at Full.
         if (this.autonomy === "unrestricted" && !this.isReadOnly) return ALLOW;
         return {
           kind: "ask",

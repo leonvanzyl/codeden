@@ -233,6 +233,21 @@ export function touchesCodedenHome(target: string, ctx: PathContext): boolean {
 }
 
 /**
+ * What every level guards that a change to `target`, outside the worktree, reaches through a
+ * folder above it (#695): CodeDen's home, when `target` is it or holds it (`codeden`), or the
+ * user's home, which holds the agent CLIs' logins and agents' own allow-lists (`always`).
+ * `cp -r x/. ~`, `rm -rf ~` or `tar -C ~ …` write or delete them without naming them, so the verdict
+ * asks at every level, Unrestricted included, which a plain write outside the worktree doesn't.
+ */
+export function guardsAbove(target: string, ctx: PathContext): { codeden?: true; always?: true } {
+  if (!target.trim()) return {};
+  const abs = resolvePattern(target, ctx);
+  const fixed = fixedFolder(abs, ctx) ?? abs;
+  if (ctx.codedenHome && isInside(ctx.codedenHome, fixed, ctx)) return { codeden: true };
+  return ctx.home && isInside(ctx.home, fixed, ctx) ? { always: true } : {};
+}
+
+/**
  * What `target` touches of CodeDen's home: one of its credential files (or a folder holding
  * one), anything else in it, or nothing.
  */

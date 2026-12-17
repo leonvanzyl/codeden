@@ -1,4 +1,5 @@
 import { type RiskAssessment, risky, SAFE } from "./assessment";
+import { guardsAbove } from "./codeden-home";
 import { binName, unwrap } from "./command-words";
 import { isWin, isWritable, type PathContext, providerPath, SHELL_DRIVES } from "./paths";
 import { findPaths, readFd, readFind, xargsCommand } from "./search-runs";
@@ -85,16 +86,21 @@ export function classifyDelete(
   if (!own) return SAFE;
   for (const target of own) {
     const where = outside(target, ctx, cmd);
-    if (where !== undefined) return risky("outside_worktree", `Deletes ${target}${where}`);
+    if (where !== undefined) return deletesIn(target, `Deletes ${target}${where}`, ctx);
   }
   if (!source) return SAFE;
   for (const target of listedPaths(source, ctx)) {
     const where = outside(target, ctx, source);
     if (where !== undefined) {
-      return risky("outside_worktree", `Deletes what a pipe lists from ${target}${where}`);
+      return deletesIn(target, `Deletes what a pipe lists from ${target}${where}`, ctx);
     }
   }
   return SAFE;
+}
+
+/** A delete outside the worktree; every level asks when it holds what they guard (#695). */
+function deletesIn(target: string, reason: string, ctx: PathContext): RiskAssessment {
+  return { ...risky("outside_worktree", reason), ...guardsAbove(target, ctx) };
 }
 
 /**
@@ -161,12 +167,12 @@ function searchDelete(
   for (const root of search.roots.length > 0 ? search.roots : ["."]) {
     const where = outside(root, ctx, cmd);
     if (where !== undefined) {
-      return risky("outside_worktree", `Deletes what ${bin} finds in ${root}${where}`);
+      return deletesIn(root, `Deletes what ${bin} finds in ${root}${where}`, ctx);
     }
   }
   for (const target of named) {
     const where = outside(target, ctx, cmd);
-    if (where !== undefined) return risky("outside_worktree", `Deletes ${target}${where}`);
+    if (where !== undefined) return deletesIn(target, `Deletes ${target}${where}`, ctx);
   }
   return SAFE;
 }

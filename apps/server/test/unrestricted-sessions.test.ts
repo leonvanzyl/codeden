@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   Automation,
   FACTORY_STARTER,
+  type RunnerCommand,
   type Session,
   SessionDetail,
   type StartedBy,
@@ -11,8 +12,14 @@ import {
 } from "@codeden/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type RunningServer, startServer } from "../src";
+import { openDatabase } from "../src/db/client";
 import { automationToRow, rowToAutomation } from "../src/db/rows";
+import { EventStore } from "../src/events/store";
+import type { RunnerPort } from "../src/services/runner-port";
 import { allowedLevel, unrestrictedRefused } from "../src/services/sessions/permissions";
+import { updateSession } from "../src/services/sessions/reconfigure";
+import { SessionRepo } from "../src/services/sessions/repo";
+import { sampleSession } from "./helpers";
 import { removeTree } from "./support/remove-tree";
 
 /**
@@ -27,6 +34,8 @@ const AGENT_STARTERS: StartedBy[] = [
   { kind: "orchestrator" },
   { kind: "automation", id: "a1" },
 ];
+const forkOf = (startedBy: StartedBy) =>
+  ({ sessionId: "src", kind: "fork", startedBy }) as Session["forkedFrom"];
 
 describe("who may run Unrestricted (#695)", () => {
   it("only an agent session a person started; everyone else gets Full", () => {
@@ -36,7 +45,18 @@ describe("who may run Unrestricted (#695)", () => {
       expect(unrestrictedRefused({ role: "agent", startedBy })).toMatch(/yourself/);
       expect(allowedLevel("unrestricted", { role: "agent", startedBy })).toBe("full");
       expect(allowedLevel("auto", { role: "agent", startedBy })).toBe("auto");
+      // A person's fork or handoff of that work carries the same unreviewed text.
+      const fork = { role: "agent" as const, startedBy: USER, forkedFrom: forkOf(startedBy) };
+      expect(allowedLevel("unrestricted", fork)).toBe("full");
     }
+    // A person accepting a triage decision starts a session on a brief an automation wrote.
+    const triage = {
+      role: "agent" as const,
+      startedBy: USER,
+      input: { from: "automation" as const },
+    };
+    expect(allowedLevel("unrestricted", triage)).toBe("full");
+    expect(unrestrictedRefused({ ...triage, input: { from: "user" } })).toBeNull();
     // Read-only roles, even when a person opened them.
     for (const role of ["pm", "orchestrator"] as const) {
       expect(unrestrictedRefused({ role, startedBy: USER })).toMatch(/never/);
@@ -67,6 +87,35 @@ describe("who may run Unrestricted (#695)", () => {
     expect(session.approvedAutonomy).toBe("full");
     const triage = stored({ type: "triage", policy: { autonomy: "unrestricted" } });
     expect(triage.action).toMatchObject({ policy: { autonomy: "full" } });
+  });
+});
+
+describe("what reaches the runner (#695)", () => {
+  it("sends Full for agent work whose stored level says Unrestricted", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "codeden-unrestricted-runner-"));
+    const database = openDatabase(join(dir, "codeden.db"));
+    try {
+      const repo = new SessionRepo(database.db, new EventStore(database.db));
+      const session: Session = { ...sampleSession, id: "s-pm", startedBy: { kind: "pm" } };
+      repo.create(session, {
+        workspaceMode: "worktree",
+        workspaceFallback: null,
+        forced: null,
+        queuedBehind: [],
+      });
+      const sent: RunnerCommand[] = [];
+      const runner = {
+        request: async (command: RunnerCommand) => {
+          sent.push(command);
+          return {};
+        },
+      } as unknown as RunnerPort;
+      await updateSession(repo, runner, session.id, { autonomy: "unrestricted" });
+      expect(sent).toEqual([{ name: "session.configure", sessionId: "s-pm", autonomy: "full" }]);
+    } finally {
+      database.close();
+      await removeTree(dir);
+    }
   });
 });
 

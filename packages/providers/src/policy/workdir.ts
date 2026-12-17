@@ -1,6 +1,6 @@
 import { type RiskAssessment, risky, SAFE } from "./assessment";
 import { CODEDEN_WHAT } from "./codeden-command";
-import { codedenAccess, credentialsRisk, forReading } from "./codeden-home";
+import { codedenAccess, credentialsRisk, forReading, guardsAbove } from "./codeden-home";
 import { binName, DISCARD } from "./command-words";
 import { inlineScripts, scriptFlag } from "./inline-scripts";
 import { isTempRoot, isUnknownDir, isWritable, type PathContext, resolveAgainst } from "./paths";
@@ -44,7 +44,10 @@ export function runsInRisk(
   }
   if (access) return credentialsRisk(`Runs in ${CODEDEN_WHAT.home}: ${dir}`);
   if (reads || isWritable(dir, ctx) || isTempRoot(dir, ctx)) return undefined;
-  return risky("outside_worktree", `Runs in ${dir}, outside the worktree`);
+  return {
+    ...risky("outside_worktree", `Runs in ${dir}, outside the worktree`),
+    ...guardsAbove(dir, ctx),
+  };
 }
 
 /** A context the folder checks can read: paths, plus the shell the command runs in. */

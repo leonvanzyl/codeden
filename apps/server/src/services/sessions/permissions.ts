@@ -1,15 +1,35 @@
-import type { AutonomyLevel, ProviderInfo, Role, StartedBy } from "@codeden/contracts";
+import type {
+  AutonomyLevel,
+  MessageSender,
+  ProviderInfo,
+  Role,
+  Session,
+  StartedBy,
+} from "@codeden/contracts";
+import { workStarter } from "./origin";
+
+/** What decides whether a session may run Unrestricted: a session, or a request to start one. */
+export interface LevelSubject {
+  role: Role;
+  startedBy: StartedBy;
+  forkedFrom?: Session["forkedFrom"];
+  /** A new session's first message, when someone other than the user wrote it. */
+  input?: { from?: MessageSender };
+}
 
 /**
  * Why a session can't run Unrestricted, or null when it can (§11.2, #695). Only an agent
  * session a person started may: sessions the factory, a PM, the orchestrator or an automation
- * starts carry text nobody reviewed (an issue, a brief), and the orchestrator and PMs are
- * read-only roles, so none of them ever gets it, whatever the project's or Settings' default.
+ * starts carry text nobody reviewed (an issue, a brief), and so do a fork or handoff of their
+ * work (`workStarter`) and a session a person starts on a brief an agent wrote (an accepted
+ * triage decision). The orchestrator and PMs are read-only roles. None of them ever gets it,
+ * whatever the project's or Settings' default.
  */
-export function unrestrictedRefused(s: { role: Role; startedBy: StartedBy }): string | null {
+export function unrestrictedRefused(s: LevelSubject): string | null {
   if (s.role !== "agent") return "The orchestrator and PMs never run Unrestricted";
-  if (s.startedBy.kind !== "user") {
-    return "Only a session you start yourself can run Unrestricted: sessions the factory, a PM, the orchestrator or an automation starts stay at Full or lower";
+  const brief = s.input?.from;
+  if (workStarter(s).kind !== "user" || (brief !== undefined && brief !== "user")) {
+    return "Only a session you start yourself can run Unrestricted: sessions the factory, a PM, the orchestrator or an automation starts, or that carry on their work, stay at Full or lower";
   }
   return null;
 }
@@ -18,10 +38,7 @@ export function unrestrictedRefused(s: { role: Role; startedBy: StartedBy }): st
  * The level a session runs at: `level`, but Full where Unrestricted is refused. Applied when a
  * session is created and again whenever it is launched, so a row stored with it runs at Full.
  */
-export function allowedLevel(
-  level: AutonomyLevel,
-  s: { role: Role; startedBy: StartedBy },
-): AutonomyLevel {
+export function allowedLevel(level: AutonomyLevel, s: LevelSubject): AutonomyLevel {
   return level === "unrestricted" && unrestrictedRefused(s) ? "full" : level;
 }
 

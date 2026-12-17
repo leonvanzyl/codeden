@@ -13,7 +13,8 @@ import { handlePermission } from "../src/opencode/approvals";
 import type { OpenCodeClient } from "../src/opencode/client";
 import type { OpenCodeEventMapper } from "../src/opencode/mapper";
 import { OpenCodePolicy, type PermissionCall } from "../src/opencode/policy";
-import type { RiskContext } from "../src/policy/risk";
+import { asksAtEveryLevel } from "../src/policy/assessment";
+import { classifyCommand, classifyWrite, type RiskContext } from "../src/policy/risk";
 
 /**
  * #695: Unrestricted skips approvals only. What Full asks about besides (writes and commands
@@ -43,10 +44,38 @@ const GUARDED_READS = [
   "/home/me/.config/gh/hosts.yml",
 ];
 const ALLOW_LIST = "/home/me/work/repo/.cursor/cli.json";
-const GUARDED_COMMANDS = [`cat ${TOKEN}`, `cp ${LOGIN} /tmp/x`, `echo '{}' > ${ALLOW_LIST}`];
+const GUARDED_COMMANDS = [
+  `cat ${TOKEN}`,
+  `cp ${LOGIN} /tmp/x`,
+  `echo '{}' > ${ALLOW_LIST}`,
+  // Through a folder above them: Full asked only because it is outside the worktree.
+  "cp -r /tmp/p/. ~",
+  "tar xzf p.tgz -C ~",
+  "rsync -a /tmp/p/ /home/me/",
+  "rm -rf ~",
+  "find / -delete",
+];
 /** What Full asks about and Unrestricted doesn't: changes outside the worktree. */
 const OUTSIDE = "/home/me/other/notes.md";
 const OUTSIDE_COMMAND = `rm -rf ${OUTSIDE}`;
+
+describe("Unrestricted (#695): the risk classifier", () => {
+  it("flags a change through a folder above CodeDen's home or the user's home for every level", () => {
+    for (const command of GUARDED_COMMANDS) {
+      expect(asksAtEveryLevel(classifyCommand(command, ctx)), command).toBe(true);
+    }
+    expect(asksAtEveryLevel(classifyWrite("/home/me", ctx))).toBe(true);
+    // CodeDen's home elsewhere: the user's home still holds the CLIs' logins and allow-lists.
+    const moved = { ...ctx, codedenHome: "/srv/codeden" };
+    expect(classifyCommand("cp -r /tmp/p/. ~", moved)).toMatchObject({ always: true });
+    expect(classifyCommand("rm -rf /srv", moved)).toMatchObject({ codeden: true });
+    // A folder beside them is an ordinary change outside the worktree.
+    for (const command of [OUTSIDE_COMMAND, "cp -r /tmp/p/. ~/other"]) {
+      const risk = classifyCommand(command, ctx);
+      expect(risk.risky && !asksAtEveryLevel(risk), command).toBe(true);
+    }
+  });
+});
 
 describe("Unrestricted (#695): Claude", () => {
   it("asks only for what every level asks about", () => {
@@ -122,7 +151,9 @@ describe("Unrestricted (#695): Codex", () => {
       ...GUARDED_COMMANDS.map((command) => commandRisk([command], ctx)),
       patchRisk([ALLOW_LIST], null, ctx),
       patchRisk([], null, ctx),
+      patchRisk([], "/home/me", ctx),
       permissionsRisk({ network: null, fileSystem: { read: [TOKEN], write: null } }, ctx),
+      permissionsRisk({ network: null, fileSystem: { read: null, write: ["/home/me"] } }, ctx),
     ];
     for (const risk of guarded) expect(levelAllows("unrestricted", risk)).toBe(false);
     const outside = [
