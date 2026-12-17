@@ -1,4 +1,29 @@
-import type { AutonomyLevel, ProviderInfo, Role } from "@codeden/contracts";
+import type { AutonomyLevel, ProviderInfo, Role, StartedBy } from "@codeden/contracts";
+
+/**
+ * Why a session can't run Unrestricted, or null when it can (§11.2, #695). Only an agent
+ * session a person started may: sessions the factory, a PM, the orchestrator or an automation
+ * starts carry text nobody reviewed (an issue, a brief), and the orchestrator and PMs are
+ * read-only roles, so none of them ever gets it, whatever the project's or Settings' default.
+ */
+export function unrestrictedRefused(s: { role: Role; startedBy: StartedBy }): string | null {
+  if (s.role !== "agent") return "The orchestrator and PMs never run Unrestricted";
+  if (s.startedBy.kind !== "user") {
+    return "Only a session you start yourself can run Unrestricted: sessions the factory, a PM, the orchestrator or an automation starts stay at Full or lower";
+  }
+  return null;
+}
+
+/**
+ * The level a session runs at: `level`, but Full where Unrestricted is refused. Applied when a
+ * session is created and again whenever it is launched, so a row stored with it runs at Full.
+ */
+export function allowedLevel(
+  level: AutonomyLevel,
+  s: { role: Role; startedBy: StartedBy },
+): AutonomyLevel {
+  return level === "unrestricted" && unrestrictedRefused(s) ? "full" : level;
+}
 
 /**
  * Why a session cannot use a permission level on a provider, or null when it can. The

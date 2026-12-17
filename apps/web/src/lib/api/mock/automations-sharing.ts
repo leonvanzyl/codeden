@@ -81,8 +81,7 @@ function mockPreview(file: AutomationImportFile): AutomationImportPreviewItem {
     guards: AutomationGuards.parse({}),
     workKey: field("workKey") ?? `automation:${slug(file.name.replace(/\.md$/i, ""))}`,
   };
-  const fullPermissions = autonomy === "full" || autonomy === "unrestricted";
-  return { fileName: file.name, automation, error: null, fullPermissions };
+  return { fileName: file.name, automation, error: null, fullPermissions: autonomy === "full" };
 }
 
 /** Duplicate, export and import in the mock (no real zip or link: the mock downloads nothing). */

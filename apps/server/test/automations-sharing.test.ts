@@ -339,7 +339,7 @@ describe("automations API: create, duplicate, export and import", () => {
     expect(h.server.services.automations.definitions.get(created.id).trigger).toEqual({
       type: "manual",
     });
-    // #695: Unrestricted is the user's choice only, never the PM's.
+    // #695: automations can't ask for Unrestricted, so the PM can't either.
     const unrestricted = {
       type: "start_session",
       prompt: "Run the linter and report",
@@ -351,7 +351,7 @@ describe("automations API: create, duplicate, export and import", () => {
       action: unrestricted,
     });
     expect(refused.isError).toBe(true);
-    expect(refused.text).toMatch(/user's choice/);
+    expect(refused.text).toMatch(/Automations can't run Unrestricted/);
     const raised = await pmTool("update_automation", {
       automationId: created.id,
       action: unrestricted,

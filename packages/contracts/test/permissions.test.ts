@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  ApprovedAutonomy,
+  AutomationAction,
+  AutomationFileFrontmatter,
+  AutomationLevel,
   AutonomyLevel,
   CODEDEN_CREDENTIAL_FILES,
   CODEDEN_MCP_CONFIG_DIR,
@@ -37,6 +41,25 @@ describe("permission levels (§11.2)", () => {
       autonomy: "unrestricted",
     });
     expect(SessionOptions.parse(JSON.parse(JSON.stringify(opts)))).toEqual(opts);
+  });
+
+  it("refuses unrestricted in every automation definition, with a clear error (#695)", () => {
+    const refused = [
+      AutomationAction.safeParse({ type: "start_session", prompt: "x", autonomy: "unrestricted" }),
+      AutomationAction.safeParse({ type: "triage", policy: { autonomy: "unrestricted" } }),
+      AutomationFileFrontmatter.safeParse({
+        name: "x",
+        trigger: { type: "manual" },
+        autonomy: "unrestricted",
+      }),
+      ApprovedAutonomy.safeParse("unrestricted"),
+    ];
+    for (const result of refused) {
+      expect(JSON.stringify(result.error?.issues)).toMatch(/Automations can't run Unrestricted/);
+    }
+    const action = AutomationAction.parse({ type: "start_session", prompt: "x", autonomy: "full" });
+    expect(AutomationAction.parse(JSON.parse(JSON.stringify(action)))).toEqual(action);
+    expect(AutomationLevel.options).toEqual(["read_only", "supervised", "auto", "full"]);
   });
 
   it("round-trips session options at read_only", () => {

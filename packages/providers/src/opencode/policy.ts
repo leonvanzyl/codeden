@@ -40,7 +40,8 @@ const ALLOW: PolicyDecision = { kind: "allow" };
  * - supervised -> every edit and command goes to the user, plus anything risky
  * - auto       -> only risky calls go to the user
  * - full       -> only writes outside the worktree go to the user
- * - unrestricted -> nothing goes to the user; only read-only refusals remain
+ * - unrestricted -> only what every level asks about goes to the user (CodeDen's credentials,
+ *                   CLI logins, allow-lists); read-only refusals remain
  * Asks that come from the user's own OpenCode rules (subagents, skills, MCP tools, `.env`
  * reads) go to the user unless the classifier clears them. Child sessions (subagents) share
  * the parent's policy: their asks arrive on the same event stream and are decided here.
@@ -73,11 +74,6 @@ export class OpenCodePolicy {
   }
 
   decide(call: PermissionCall): PolicyDecision {
-    const decision = this.judge(call);
-    return decision.kind === "ask" && this.autonomy === "unrestricted" ? ALLOW : decision;
-  }
-
-  private judge(call: PermissionCall): PolicyDecision {
     const { request } = call;
     // A remembered approval never overrides read-only.
     if (!this.isReadOnly && this.sessionAllow.has(this.key(call))) return ALLOW;
@@ -94,6 +90,8 @@ export class OpenCodePolicy {
       case "read":
         return this.gate(this.firstRisk(request.resources, classifyRead), undefined, true);
       default:
+        // Subagents, skills and MCP tools touch no path CodeDen could guard.
+        if (this.autonomy === "unrestricted" && !this.isReadOnly) return ALLOW;
         return {
           kind: "ask",
           action: "tool",
@@ -179,6 +177,8 @@ export class OpenCodePolicy {
       return ALLOW;
     }
     if (!risk.risky) return ALLOW;
+    // Unrestricted skips every approval but what every level asks about.
+    if (this.autonomy === "unrestricted" && !asksAtEveryLevel(risk)) return ALLOW;
     const always = alwaysRisky || asksAtEveryLevel(risk);
     if (this.autonomy === "full" && risk.action !== "outside_worktree" && !always) return ALLOW;
     return { kind: "ask", action: risk.action, reason: risk.reason };

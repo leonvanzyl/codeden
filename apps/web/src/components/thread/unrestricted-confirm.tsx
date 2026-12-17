@@ -13,7 +13,7 @@ import {
 
 /** Why Unrestricted needs a confirmation (§11.2), shown before it is chosen. */
 export const UNRESTRICTED_WARNING =
-  "The agent, and every subagent it starts, never asks for approval. It can write anywhere on this machine, including CodeDen's home and credentials, the agent CLIs' logins and the agents' own allow-lists. Use it only on a machine or sandbox you can afford to lose.";
+  "The agent, and every subagent it runs, stops asking for approval, also outside its worktree: it can change anything on this machine your account can. Only CodeDen's own home and credentials, the agent CLIs' logins and the agents' own allow-lists still ask. Sessions the factory, a PM or an automation starts stay at Full. Use it only on a machine or sandbox you can afford to lose.";
 
 /**
  * Guard a permission picker's `onChange`: choosing Unrestricted from another level opens one

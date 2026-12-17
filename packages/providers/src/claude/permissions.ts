@@ -28,10 +28,10 @@ export type Gate = { ask: false } | { ask: true; action: ApprovalAction; reason:
  * - auto       -> `acceptEdits`, plus the risky-action classifier
  * - full       -> `bypassPermissions`, asking only for writes outside the worktree (the OS
  *                 temp directory counts as inside, except for secrets files there)
- * - unrestricted -> `bypassPermissions`, and `ClaudePolicy.gate` never asks; Task subagents
- *                 run in the same CLI, so the same hook and `canUseTool` decide their calls
+ * - unrestricted -> `bypassPermissions`, asking only for what every level asks about; Task
+ *                 subagents run in the same CLI, so the same hook and `canUseTool` decide them
  * Plan mode overrides all of them with `plan`. CodeDen's own credential files ask at every
- * level but Unrestricted and are refused for read-only sessions (`../policy/codeden-home`).
+ * level, Unrestricted included, and are refused for read-only sessions (`../policy/codeden-home`).
  */
 export function permissionModeFor(autonomy: AutonomyLevel, planMode: boolean): PermissionMode {
   if (planMode) return "plan";
@@ -146,8 +146,6 @@ export class ClaudePolicy {
     if (toolName === PLAN_TOOL) {
       return { ask: true, action: "plan", reason: "The agent finished planning" };
     }
-    // Refusals (read-only, plan mode) come from `denial`, which runs first at every level.
-    if (this.autonomy === "unrestricted") return { ask: false };
     const risk = this.assess(toolName, input, dir);
     // CodeDen's own credentials are covered only by an approval given for them, in the same
     // directory: approving `cat runner/runner.json` in the worktree, or the whole Read tool,
@@ -168,9 +166,12 @@ export class ClaudePolicy {
       return { ask: false };
     }
     if (!risk.risky) return { ask: false };
-    if (this.autonomy === "full" && risk.action !== "outside_worktree" && !asksAtEveryLevel(risk)) {
-      return { ask: false };
-    }
+    // What every level asks about (CodeDen's credentials, CLI logins, allow-lists) still asks
+    // under Unrestricted, which skips only the other approvals.
+    const skips =
+      this.autonomy === "unrestricted" ||
+      (this.autonomy === "full" && risk.action !== "outside_worktree");
+    if (skips && !asksAtEveryLevel(risk)) return { ask: false };
     return { ask: true, action: risk.action, reason: risk.reason };
   }
 

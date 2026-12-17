@@ -26,9 +26,10 @@ import type {
  * - full       -> workspace-write + `on-request`, with network on: the same, and only writes
  *                 outside the worktree reach the user (with `never`, `git commit` could not run
  *                 at all: the sandbox keeps `.git` read-only)
- * - unrestricted -> `danger-full-access` + `never`, network on: no sandbox and nothing asks;
- *                 sub-agents Codex spawns take the thread's policy, and any request Codex still
- *                 sends is approved by CodeDen's policy (`./policy`)
+ * - unrestricted -> the same sandbox as full, so what Codex asks to run outside it still
+ *                 reaches CodeDen's policy (`./policy`), which approves all of it but what every
+ *                 level asks about (CodeDen's credentials, CLI logins, allow-lists); sub-agents
+ *                 Codex spawns take the thread's policy
  */
 export function codexPolicy(
   autonomy: AutonomyLevel,
@@ -46,8 +47,6 @@ export function codexPolicy(
     return { approvalPolicy: "untrusted", sandbox: "workspace-write", networkAccess: false };
   if (autonomy === "auto")
     return { approvalPolicy: "on-request", sandbox: "workspace-write", networkAccess: false };
-  if (autonomy === "unrestricted")
-    return { approvalPolicy: "never", sandbox: "danger-full-access", networkAccess: true };
   return { approvalPolicy: "on-request", sandbox: "workspace-write", networkAccess: true };
 }
 
@@ -79,7 +78,6 @@ export function codexSandboxPolicy(
 ): SandboxPolicy {
   const { sandbox, networkAccess } = codexPolicy(opts.autonomy, opts.readOnly);
   if (sandbox === "read-only") return { type: "readOnly", networkAccess };
-  if (sandbox === "danger-full-access") return { type: "dangerFullAccess" };
   return {
     type: "workspaceWrite",
     writableRoots: codexWritableRoots(opts, tempRoots),
