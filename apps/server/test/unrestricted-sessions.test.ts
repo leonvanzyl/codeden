@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   Automation,
   FACTORY_STARTER,
+  RunAutomationResponse,
   type RunnerCommand,
   type Session,
   SessionDetail,
@@ -134,14 +135,17 @@ describe("sessions on an Unrestricted default (#695)", () => {
     return { status: res.status, body: (await res.json()) as unknown };
   };
 
-  /** Start a session (it fails at once: no runner) and return it once its launch settled. */
-  const start = async (startedBy: StartedBy, purpose: string): Promise<Session> => {
+  /** A session once its launch settled (it fails at once: no runner). */
+  const settled = async (id: string): Promise<Session> => {
+    await server.services.sessions.launching.get(id);
+    return SessionDetail.parse((await call("GET", `/sessions/${id}`)).body).session;
+  };
+  const start = async (startedBy: StartedBy, purpose: string, input?: unknown) => {
     const res = StartSessionResponse.parse(
-      (await call("POST", "/sessions", { projectId, startedBy, purpose })).body,
+      (await call("POST", "/sessions", { projectId, startedBy, purpose, input })).body,
     );
     if (res.status !== "started") throw new Error(res.status);
-    await server.services.sessions.launching.get(res.sessionId);
-    return SessionDetail.parse((await call("GET", `/sessions/${res.sessionId}`)).body).session;
+    return settled(res.sessionId);
   };
 
   beforeAll(async () => {
@@ -178,5 +182,26 @@ describe("sessions on an Unrestricted default (#695)", () => {
       expect(raised.status).toBe(400);
       expect(raised.body).toMatchObject({ error: { code: "unrestricted_refused" } });
     }
+  });
+
+  it("starts an accepted triage decision's session, on a brief an automation wrote, on Full", async () => {
+    const input = { text: "Fix the flaky test", from: "automation" };
+    expect((await start(USER, "Triaged", input)).autonomy).toBe("full");
+  });
+
+  it("runs an automation that names no level on Full, even by Run now", async () => {
+    const created = await call("POST", "/automations", {
+      projectId,
+      name: "Nightly",
+      trigger: { type: "manual" },
+      action: { type: "start_session", prompt: "Tidy up" },
+    });
+    expect(created.status).toBe(201);
+    const id = (created.body as { automation: { id: string } }).automation.id;
+    const ran = RunAutomationResponse.parse(
+      (await call("POST", `/automations/${id}/run`, { projectId })).body,
+    );
+    if (ran.status !== "started" || !ran.sessionId) throw new Error(ran.status);
+    expect((await settled(ran.sessionId)).autonomy).toBe("full");
   });
 });

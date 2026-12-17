@@ -116,6 +116,10 @@ describe("Unrestricted (#695): Claude", () => {
       expect(full.gate(tool, input).ask).toBe(true);
       expect(policy.gate(tool, input).ask).toBe(false);
     }
+    // "Allow for session" on one guarded read covers that read only, not the Read tool.
+    policy.allowForSession("Read", { file_path: LOGIN });
+    expect(policy.gate("Read", { file_path: LOGIN }).ask).toBe(false);
+    expect(policy.gate("Read", { file_path: "/home/me/.config/gh/hosts.yml" }).ask).toBe(true);
     expect(policy.gate("AskUserQuestion", {}).ask).toBe(true);
     expect(policy.gate("ExitPlanMode", {})).toMatchObject({ ask: true, action: "plan" });
   });
@@ -154,7 +158,10 @@ describe("Unrestricted (#695): Codex", () => {
     expect(codexPolicy("unrestricted")).toEqual(codexPolicy("full"));
     const opts = { autonomy: "unrestricted" as const, additionalDirectories: [] };
     expect(codexSandboxPolicy(opts, ["/tmp"]).type).toBe("workspaceWrite");
-    expect(codexPolicy("unrestricted", true).sandbox).toBe("read-only");
+    // A read-only role on Unrestricted: never asked, read-only sandbox, no network.
+    expect(codexPolicy("unrestricted", true)).toEqual(codexPolicy("read_only"));
+    const role = { ...opts, readOnly: true };
+    expect(codexSandboxPolicy(role, ["/tmp"]).type).toBe("readOnly");
   });
 
   it("approves by policy only what every level doesn't ask about", () => {
@@ -243,6 +250,8 @@ describe("Unrestricted (#695): OpenCode", () => {
       expect(policy.decide(call)).toEqual({ kind: "allow" });
     }
     const role = new OpenCodePolicy("unrestricted", ctx, true);
+    expect(role.decide(read(TOKEN)).kind).toBe("deny");
+    for (const file of GUARDED_READS) expect(role.decide(read(file)).kind, file).not.toBe("allow");
     expect(role.decide(shell(`cat ${TOKEN}`)).kind).toBe("deny");
     expect(role.decide(edit("src/a.ts")).kind).toBe("deny");
   });
