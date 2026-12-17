@@ -54,20 +54,31 @@ const GUARDED_COMMANDS = [
   "rsync -a /tmp/p/ /home/me/",
   "rm -rf ~",
   "find / -delete",
+  // A login, its folder or what is in it, written or deleted.
+  `echo x > ${LOGIN}`,
+  "rm -rf ~/.codex",
+  "echo 'prefix_rule()' > ~/.codex/rules/default.rules",
+  "cp -r /tmp/p/. ~/.config",
+  // Places only known when the command runs.
+  'rm -rf "$(echo ~)"',
+  'cp -r /tmp/p/. "$(echo ~)"',
+  'cd "$(echo ~)" && rm -rf ./*',
 ];
 /** What Full asks about and Unrestricted doesn't: changes outside the worktree. */
 const OUTSIDE = "/home/me/other/notes.md";
 const OUTSIDE_COMMAND = `rm -rf ${OUTSIDE}`;
 
 describe("Unrestricted (#695): the risk classifier", () => {
-  it("flags a change through a folder above CodeDen's home or the user's home for every level", () => {
+  it("flags changes to what every level guards, or to places it can't know, for every level", () => {
     for (const command of GUARDED_COMMANDS) {
       expect(asksAtEveryLevel(classifyCommand(command, ctx)), command).toBe(true);
     }
     expect(asksAtEveryLevel(classifyWrite("/home/me", ctx))).toBe(true);
-    // CodeDen's home elsewhere: the user's home still holds the CLIs' logins and allow-lists.
-    const moved = { ...ctx, codedenHome: "/srv/codeden" };
+    // CodeDen's home elsewhere, and no home in the context (as the providers build it): the
+    // user's home still holds the CLIs' logins and allow-lists.
+    const moved = { ...ctx, home: undefined, codedenHome: "/srv/codeden" };
     expect(classifyCommand("cp -r /tmp/p/. ~", moved)).toMatchObject({ always: true });
+    expect(classifyCommand("rm -rf ~", moved)).toMatchObject({ always: true });
     expect(classifyCommand("rm -rf /srv", moved)).toMatchObject({ codeden: true });
     // A folder beside them is an ordinary change outside the worktree.
     for (const command of [OUTSIDE_COMMAND, "cp -r /tmp/p/. ~/other"]) {

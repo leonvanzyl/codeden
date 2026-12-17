@@ -6,7 +6,7 @@ import {
   codedenAccess,
   credentialsRisk,
   forReading,
-  guardsAbove,
+  outsideGuards,
   touchesCodedenCredentials,
   touchesCodedenHome,
 } from "./codeden-home";
@@ -69,7 +69,7 @@ export function classifyWrite(target: string, ctx: RiskContext): RiskAssessment 
   if (permissions) return permissions;
   if (!isWritable(target, ctx)) {
     const outside = risky("outside_worktree", `Writes ${target}, outside the worktree`);
-    return { ...outside, ...guardsAbove(target, ctx) };
+    return { ...outside, ...outsideGuards(target, ctx) };
   }
   if (isSecretPath(target) && !isInWorkspace(target, ctx)) {
     return risky("outside_worktree", `Writes the secrets file ${target}, outside the worktree`);
