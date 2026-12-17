@@ -67,6 +67,7 @@ export function ProjectSettings({ project }: { project: Project }) {
                     provider: project.defaultProvider as string,
                     model: project.defaultModel,
                     effort: project.defaultEffort,
+                    speed: project.defaultSpeed ?? null,
                   }
             }
             onChange={(next) =>
@@ -74,6 +75,7 @@ export function ProjectSettings({ project }: { project: Project }) {
                 defaultProvider: next.provider,
                 defaultModel: next.model,
                 defaultEffort: next.effort,
+                defaultSpeed: next.speed ?? null,
               })
             }
             footer={(close) => (
@@ -84,6 +86,7 @@ export function ProjectSettings({ project }: { project: Project }) {
                     defaultProvider: null,
                     defaultModel: null,
                     defaultEffort: null,
+                    defaultSpeed: null,
                   });
                   close();
                 }}

@@ -13,8 +13,9 @@ import { eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { rowToAutomation } from "../db/rows";
 import { automations, inboxItems, sessions } from "../db/schema";
+import { isRemoteRequest } from "../security";
 import type { AppServices } from "../services/container";
-import { badRequest } from "../services/errors";
+import { badRequest, forbidden } from "../services/errors";
 import { archivedSessionCounts, snapshotSessions } from "../services/sessions/archived";
 import { sessionSnapshot } from "../services/sessions/snapshot";
 import { agentConfigRoutes, sessionAgentConfigRoutes } from "./agent-config";
@@ -33,6 +34,7 @@ import { searchRoutes } from "./search";
 import { sessionFileRoutes } from "./session-files";
 import { sessionRoutes } from "./sessions";
 import { artifactRoutes, fileRoutes, providerRoutes, secretRoutes, setupRoutes } from "./system";
+import { systemUsageRoutes } from "./system-usage";
 import { updateRoutes } from "./updates";
 import { usageRoutes } from "./usage";
 import { errorResponse, queryOf } from "./validate";
@@ -104,6 +106,7 @@ export function createApi(ctx: ApiContext) {
       .route("/search", searchRoutes(s))
       .route("/setup", setupRoutes(s))
       .route("/providers", providerRoutes(s))
+      .route("/system", systemUsageRoutes())
       .route("/updates", updateRoutes(s))
       .route("/artifacts", artifactRoutes(s))
       .route("/remote-image", remoteImageRoutes())
@@ -117,6 +120,28 @@ export function createApi(ctx: ApiContext) {
         if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
           throw badRequest("Expected a JSON object");
         }
+        if (
+          patch.worktrees !== undefined &&
+          (!patch.worktrees ||
+            typeof patch.worktrees !== "object" ||
+            Array.isArray(patch.worktrees))
+        )
+          throw badRequest("Expected worktree settings.");
+        if (isRemoteRequest(c) && patch.worktrees) {
+          const current = s.settings.get().worktrees;
+          for (const key of [
+            "personalBoxProjects",
+            "factoryBoxProjects",
+            "poolSize",
+            "boxDeviceLogin",
+          ] as const) {
+            if (
+              key in patch.worktrees &&
+              JSON.stringify(patch.worktrees[key]) !== JSON.stringify(current[key])
+            )
+              throw forbidden("Manage private runners on the computer running CodeDen.");
+          }
+        }
         const before = s.settings.get().providers;
         let settings: ReturnType<typeof s.settings.update>;
         try {
@@ -129,7 +154,8 @@ export function createApi(ctx: ApiContext) {
         // A role moved to another provider gets a fresh session there (§8.1). Stopping the old
         // one can take the runner a while, so the response doesn't wait for it; failures are
         // logged by the role sessions.
-        if (patch.providers) void s.orchestration.roles.applyProviderSettings(before);
+        if (patch.providers || patch.worktrees?.remoteOnly)
+          void s.orchestration.roles.applyProviderSettings(before);
         return c.json(settings);
       })
       .post("/shutdown", async (c) => {

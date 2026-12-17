@@ -15,6 +15,9 @@ import {
   INBOX_BULK_MAX,
   type InboxItem,
   type InboxItemKind,
+  InboxSettlement,
+  inboxBulkDismissable,
+  inboxRestorable,
   inboxWaitsOnYou,
   ListSessionsQuery,
   LoginCommandResponse,
@@ -142,6 +145,56 @@ describe("api schemas", () => {
     expect(inboxWaitsOnYou(item("message", { priority: "low", notify: "needs_you" }))).toBe(false);
   });
 
+  it("dismisses picked high-priority items, never ones that need an answer (#733)", () => {
+    const item = (kind: InboxItemKind, extra: Partial<InboxItem> = {}) => ({
+      ...sampleInboxItem,
+      kind,
+      priority: "normal" as const,
+      notify: "factory" as const,
+      ...extra,
+    });
+    const stuck = item("message", { priority: "high", notify: "needs_you" });
+    expect(inboxBulkDismissable(stuck, false)).toBe(false);
+    expect(inboxBulkDismissable(stuck, true)).toBe(true);
+    expect(inboxBulkDismissable(item("run_failed"), false)).toBe(true);
+    for (const kind of ["question", "approval", "triage", "conflict"] as const) {
+      expect(inboxBulkDismissable(item(kind), true), kind).toBe(false);
+    }
+    // Undo reopens a picked one, as it was closed.
+    const closed = { ...stuck, status: "dismissed" as const, resolvedAt: stuck.createdAt };
+    expect(inboxRestorable({ ...closed, resolution: { bulk: true, picked: true } })).toBe(true);
+    expect(inboxRestorable({ ...closed, resolution: { bulk: true } })).toBe(false);
+    // Only ids can be picked.
+    expect(roundTrip(DismissInboxRequest, { ids: ["a"], picked: true }).picked).toBe(true);
+    expect(roundTrip(DismissInboxRequest, { ids: ["a"] }).picked).toBe(false);
+    expect(DismissInboxRequest.safeParse({ filter: {}, picked: true }).success).toBe(false);
+  });
+
+  it("restores bulk dismissals and the PM's resolutions, nothing else (#673)", () => {
+    const closed = (extra: Partial<InboxItem>): InboxItem => ({
+      ...sampleInboxItem,
+      kind: "message",
+      notify: "automation",
+      status: "dismissed",
+      resolvedAt: sampleInboxItem.createdAt,
+      ...extra,
+    });
+    const pm = roundTrip(InboxSettlement, { by: "pm", note: "Issue #12 was closed upstream" });
+    expect(inboxRestorable(closed({ resolution: { bulk: true } }))).toBe(true);
+    expect(inboxRestorable(closed({ kind: "triage", status: "resolved", resolution: pm }))).toBe(
+      true,
+    );
+    // Waits on the user: a bulk dismiss never closes it, so it never undoes one either.
+    expect(inboxRestorable(closed({ kind: "triage", resolution: { bulk: true } }))).toBe(false);
+    // Closed by hand, settled by CodeDen, or open again.
+    expect(inboxRestorable(closed({ resolution: { note: "done" } }))).toBe(false);
+    expect(inboxRestorable(closed({ resolution: { by: "codeden", note: "Issue closed" } }))).toBe(
+      false,
+    );
+    expect(inboxRestorable(closed({ status: "open", resolution: pm }))).toBe(false);
+    expect(InboxSettlement.safeParse({ by: "someone", note: "x" }).success).toBe(false);
+  });
+
   it("names the open conflict a start replaces", () => {
     const req = roundTrip(StartSessionRequest, {
       projectId: "p1",
@@ -218,15 +271,15 @@ describe("api schemas", () => {
     ).toBe("cursor");
   });
 
-  it("round-trips Gemini CLI's setup check and sign-in command", () => {
-    expect(SetupToolId.options).toContain("gemini");
+  it("round-trips Antigravity CLI's setup check and sign-in command", () => {
+    expect(SetupToolId.options).toContain("antigravity");
     const check = roundTrip(SetupCheck, {
-      id: "gemini",
-      label: "Gemini CLI",
+      id: "antigravity",
+      label: "Antigravity CLI",
       state: "ok",
       installed: true,
-      version: "0.68.0",
-      executablePath: "/usr/local/bin/gemini",
+      version: "1.5.30",
+      executablePath: "/usr/local/bin/agy",
       loggedIn: true,
       authMethod: "oauth-personal",
       account: "dev@example.com",
@@ -236,15 +289,25 @@ describe("api schemas", () => {
       durationMs: 120,
     });
     expect(check.authMethod).toBe("oauth-personal");
-    // Gemini CLI has no login command: run on its own, it asks how to sign in.
     expect(
-      roundTrip(LoginCommandResponse, { tool: "gemini", command: "gemini", args: [] }),
-    ).toEqual({ tool: "gemini", command: "gemini", args: [] });
+      roundTrip(LoginCommandResponse, {
+        tool: "antigravity",
+        command: "agy login",
+        args: ["login"],
+      }),
+    ).toEqual({ tool: "antigravity", command: "agy login", args: ["login"] });
   });
 
   it("round-trips OpenCode's setup check, sign-in command and provider info", () => {
     expect(SetupToolId.options).toContain("opencode");
-    expect(LoginToolId.options).toEqual(["claude", "codex", "opencode", "cursor", "gemini", "gh"]);
+    expect(LoginToolId.options).toEqual([
+      "claude",
+      "codex",
+      "opencode",
+      "cursor",
+      "antigravity",
+      "gh",
+    ]);
     const check = roundTrip(SetupCheck, {
       id: "opencode",
       label: "OpenCode",
@@ -493,6 +556,8 @@ describe("api schemas", () => {
       items: [],
     });
     roundTrip(UiServerMessage, { type: "hello", protocolVersion: 1, serverVersion: "0", seq: 0 });
+    roundTrip(UiServerMessage, { type: "browser", sessionId: "s1", acting: true });
+    expect(UiServerMessage.safeParse({ type: "browser", sessionId: "s1" }).success).toBe(false);
   });
 
   it("defaults setup to not completed", () => {

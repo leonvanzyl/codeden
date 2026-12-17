@@ -83,7 +83,7 @@ Where CodeDen looks, in order:
    - Codex: `~/.local/bin/codex`, then `~/.codex/packages/standalone/current` (or under `CODEX_HOME`).
    - OpenCode: `~/.opencode/bin/opencode` (`%USERPROFILE%\.opencode\bin\opencode.exe` on Windows), where its install script puts it; `/opt/homebrew/bin/opencode` and `/usr/local/bin/opencode` on macOS.
    - Cursor CLI: `cursor-agent`, or an `agent` whose version is Cursor's (`2026.10.22-…`): `~/.local/bin/agent`, and `%LOCALAPPDATA%\cursor-agent\agent.cmd` on Windows.
-   - Gemini CLI: npm's global folder (on your PATH); `/opt/homebrew/bin/gemini` and `/usr/local/bin/gemini` on macOS.
+   - Antigravity CLI uses `~/.local/bin/agy` or `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows.
    - GitHub CLI: `C:\Program Files\GitHub CLI\gh.exe` on Windows; `/opt/homebrew/bin/gh` and `/usr/local/bin/gh` on macOS.
 
 The first copy that answers `--version` is used for detection, for sessions and for **Sign in**, so a working native install wins over a broken shim earlier on PATH. When the native installer says its folder *"is not in your PATH"*, CodeDen still finds it; add the folder to your PATH if you also want `claude` to work in your own terminals.
@@ -97,7 +97,7 @@ claude auth login
 codex login
 opencode auth login
 agent login
-gemini
+agy login
 gh auth login
 ```
 
@@ -124,7 +124,7 @@ The Codex apps (the ChatGPT desktop app's Codex, the Codex IDE extension) list e
 
 Sessions from older CodeDen versions are still listed. To hide them, open **Settings → Providers → Provider apps** and choose **Review** next to **Hide CodeDen's sessions from the Codex app**. CodeDen lists the conversations it started that the Codex app still shows (found by its own record of them, never by their titles) and archives them once you confirm. They are archived, not deleted: they appear under the Codex app's archived conversations, and CodeDen can still resume and fork them.
 
-Claude Code, OpenCode and Gemini CLI don't add CodeDen's sessions to your own lists. Claude Code labels them as SDK sessions, which its `/resume` leaves out. OpenCode's are archived. Gemini CLI lists sessions per folder, and CodeDen's run in their own worktrees. The Cursor CLI does list them; see the next section.
+Claude Code labels CodeDen conversations as SDK sessions, which its `/resume` leaves out. OpenCode's are archived. Antigravity CLI may show CodeDen sessions in its conversation history. Cursor also lists them.
 
 ### CodeDen's sessions show up in the Cursor CLI's chat list
 
@@ -143,24 +143,11 @@ CodeDen drives the Cursor CLI through its ACP server (`agent acp`), which older 
 
 Cursor's own permission settings (`~/.cursor/cli-config.json`, a project's `.cursor/cli.json`) apply before CodeDen's: what they allow runs without asking, so CodeDen can only judge what Cursor asks about. Keep their allowlists short if you rely on CodeDen's levels. A session whose worktree has `permissions.allow` rules in `.cursor/cli.json` names them in a warning in its first turn, and an agent that tries to change either file asks you first (except Codex, whose writes inside its sandbox CodeDen doesn't see; see [Agents' own allow-lists](security.md#agents-own-allow-lists)).
 
-### "This worktree has Gemini CLI settings that run tools without asking"
+### Antigravity CLI cannot start a session
 
-The project's `.gemini/settings.json` lets some tools run without asking (`tools.allowed`, `tools.autoAccept`, `mcp.allowed`, or an MCP server marked `trust`), or its `.gemini/policies` files have `allow` rules. CodeDen starts Gemini CLI with an admin policy that still asks before commands, and before edits and MCP tools outside plan mode, but anything else those settings allow runs without CodeDen seeing it. Remove the settings if you didn't add them on purpose. If Gemini CLI prints "Ignoring --admin-policy because system policies are already defined", your machine has Gemini CLI system policies, and those decide instead of CodeDen's.
+Check `agy --version`. CodeDen requires 1.5.30 or newer for permission rules and MCP credential handling. Run `agy update` if needed. The `antigravity` IDE command alone cannot start an agent.
 
-### A Gemini CLI deny rule doesn't apply in CodeDen
-
-CodeDen repeats your Gemini CLI rules for commands, edits and MCP tools above its own admin policy, so what they deny stays denied (see [Permissions](security.md#permissions)). It reads them when a session starts, from `~/.gemini/policies` (in `$GEMINI_CLI_HOME` when set), the project's `.gemini/policies`, and the tool and MCP server lists of your and the project's `settings.json`. A rule elsewhere isn't repeated: in a Gemini CLI extension, in system settings, or in a folder named by `policyPaths`. Move it to `~/.gemini/policies`. A policy file Gemini CLI can't load (not TOML, or a rule with a field it doesn't accept) is skipped whole, as Gemini CLI skips it. Start a new session after changing your rules.
-
-### Gemini CLI asks for an update, or its login can't be confirmed
-
-CodeDen needs Gemini CLI **0.68.0** or newer: older versions don't say which MCP server a tool call belongs to, so CodeDen's own tools would be refused in read-only sessions. Run `npm install -g @google/gemini-cli@latest` (or `brew upgrade gemini-cli`), then press **Re-check**.
-
-Gemini CLI has no command that reports its login, so CodeDen reads the method you chose in Gemini CLI's settings (`~/.gemini/settings.json`, or under `GEMINI_CLI_HOME`), your Google account's email, and which login variables are set, never a credential:
-
-- **"Not signed in to Gemini CLI"**: no login method is chosen and `GEMINI_API_KEY` isn't set. **Sign in** runs `gemini`, which asks how you want to sign in (Google, a Gemini API key or Vertex AI); finish there, close it, then **Re-check**.
-- **"Could not confirm the Gemini CLI login"**: you chose a method CodeDen can't see from outside, such as a Google login kept in your system keychain, or `GEMINI_API_KEY` in a `.env` file Gemini CLI reads but CodeDen's environment doesn't have. Sessions still start; if one fails with "Gemini CLI is not signed in", run `gemini` once in a terminal and sign in.
-
-CodeDen never signs Gemini CLI in itself, so it never changes the login method you chose. Gemini CLI's own permission rules apply before CodeDen's: what its policy files, `tools.allowed` or an MCP server marked `trust` in its settings allow runs without asking, so CodeDen can only judge what Gemini CLI asks about.
+Run `agy login --status`. If signed out, run `agy login`, complete sign-in and choose **Re-check**. To fix an approval settings warning, set `toolPermission` to `strict` in `~/.gemini/antigravity-cli/settings.json`. CodeDen does not change that file.
 
 ### OpenCode is installed but shows as unsupported
 
@@ -188,6 +175,16 @@ One-click updates install into `~/.codeden/app/<version>/` with npm, then CodeDe
 - **`npx` keeps an old copy**: that's fine: the npx copy only launches the version in `~/.codeden/app`. To refresh npx's own copy, run `npx codeden@latest` once.
 - A `.install.lock` in `~/.codeden/app` left by a crashed install is cleared once its process is gone, or after 10 minutes. Old versions are pruned to the current and previous ones; a folder still in use on Windows is removed on a later update.
 
+### A new model is missing
+
+CodeDen asks the installed provider CLI for its models. A CLI can meet the minimum version and still omit new models. A separate desktop app may use a newer copy.
+
+Select **Review update** in the model picker, or open **Settings → Providers** and select **Check now**. If a release is available, choose **Review update** to review the path and command. Finish active sessions with that tool before selecting **Update now**. This changes the same installation used by other apps. CodeDen checks the installed version again and refreshes the model lists. Existing sessions keep their selected models.
+
+While the app is open, CodeDen checks npm every six hours for releases of installed providers. Cursor checks only when you select **Check and update** and confirm. **Settings → General → Updates → Off** disables both CodeDen and CLI update checks. Even with **Install automatically** selected for CodeDen, you approve each CLI update.
+
+If the tool needs a manual update, use the installer for the path shown and select **Check now** again. For a current CLI, try the refresh button at the bottom of the model picker's provider list and check that your signed-in account has access to the model.
+
 ### "older than the tested minimum"
 
 CodeDen pins the Claude Agent SDK and the Codex protocol to versions it has been tested against, and reports CLIs that are too old (Claude Code 2.1.250+, Codex 0.160.0+, OpenCode 2.2.0+). Update them:
@@ -201,6 +198,14 @@ opencode upgrade
 ### "The runner exited during start-up" or "did not start within 300 s"
 
 While CodeDen waits for its runner, the sidebar says **Starting the runner…**. A slow start (security software scanning files, a busy or cold disk) is waited for; CodeDen only gives up on a runner that hasn't started after five minutes. If the runner process exits during start-up, the error (hover the status in the sidebar, or see the server log) ends with the last lines of `~/.codeden/logs/runner.log`. A native module that failed to load (`node-pty`) usually means a broken or partial install: run `npm cache clean --force`, then `npx codeden@latest`. Security software that blocks new processes can also cause it.
+
+### Sessions stay "running" and messages say "Runner command ... timed out"
+
+The runner (the process next to the server that hosts agents) stopped answering. CodeDen pings it every 15 seconds while it's connected. When it doesn't reply for 90 seconds, CodeDen drops the connection and connects again, and a runner that doesn't answer then either is replaced by a new one. When it still replies but every command times out for five minutes, CodeDen asks it to restart, and ends it if it's still stuck five minutes later. Either way, sessions that were cut off resume with a "continue" message. Meanwhile the sidebar shows the runner as disconnected with the reason. If it keeps happening, look at the end of `~/.codeden/logs/runner.log` for what it was doing, and open an issue with it.
+
+### Docker containers pile up after agent sessions
+
+An agent that runs `docker compose up` in its worktree (a database for its tests, say) leaves containers, a network and volumes behind. When CodeDen removes a worktree that has a Compose file, it removes the Compose projects started in it: their containers, networks and anonymous volumes, and named volumes too when the project carries the worktree folder's own name (as Compose names a project started at the worktree's root). A project with a name of its own, such as one set with `name:` in the Compose file, keeps its named volumes, because your own copy of the project may share them. When the runner starts, it also removes projects left by worktrees that are already gone. A project that also runs from somewhere else, such as your own checkout, is never touched. Docker must be running for this; otherwise the next runner start cleans up.
 
 ### Tests, installs or builds behave differently in agent sessions
 

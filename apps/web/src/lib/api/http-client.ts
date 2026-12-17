@@ -1,6 +1,8 @@
 import {
   ArchivedSessionsPage,
+  BoxAccountResult,
   ClaudeSdkStatus,
+  CliUpdateStatus,
   CompactSessionResponse,
   CreateProjectResponse,
   DiffResult,
@@ -8,6 +10,7 @@ import {
   DismissInboxResponse,
   ExecutionBackendsResponse,
   ForkSessionResponse,
+  FsCreateDirectoryResponse,
   FsListResponse,
   GitCommitResponse,
   GitPushResponse,
@@ -42,9 +45,12 @@ import {
   Snapshot,
   SpeechSummaryResponse,
   StartSessionResponse,
+  StorageReport,
+  SystemUsage,
   ToolOutputResponse,
   TranscriptSearchResponse,
   UpdateStatus,
+  WorkspaceResult,
 } from "@codeden/contracts";
 import { httpAutomationsApi } from "./automations-api";
 import type { CodeDenClient, SendMode } from "./client";
@@ -173,12 +179,18 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       post(`/inbox/${enc(id)}/resolve`, resolution, (v) => InboxItem.parse(v)),
     retryInbox: (id) =>
       post(`/inbox/${enc(id)}/retry`, undefined, (v) => RetryInboxResponse.parse(v).item),
-    dismissInbox: (ids) => post("/inbox/dismiss", { ids }, (v) => DismissInboxResponse.parse(v)),
+    dismissInbox: (ids, opts = {}) =>
+      post("/inbox/dismiss", { ids, picked: opts.picked ?? false }, (v) =>
+        DismissInboxResponse.parse(v),
+      ),
     restoreInbox: (ids) => post("/inbox/restore", { ids }, (v) => RestoreInboxResponse.parse(v)),
 
     createProject: (input) => post("/projects", input, (v) => CreateProjectResponse.parse(v)),
     updateProject: (id, patch) =>
       call("PATCH", `/projects/${enc(id)}`, patch, (v) => Project.parse(v)),
+    storage: () => get("/execution/storage", (v) => StorageReport.parse(v)),
+    boxAccount: (input) => post("/execution/account", input, (v) => BoxAccountResult.parse(v)),
+    workspaceAction: (input) => post("/execution/storage", input, (v) => WorkspaceResult.parse(v)),
     executionBackends: ({ projectId, refresh } = {}) => {
       const params = new URLSearchParams();
       if (projectId) params.set("projectId", projectId);
@@ -206,6 +218,10 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
 
     getSetupStatus: (o) =>
       get(`/setup/status${o?.refresh ? "?refresh=1" : ""}`, (v) => SetupStatus.parse(v)),
+    getCliUpdates: (refresh) =>
+      get(`/setup/cli-updates${refresh ? "?refresh=1" : ""}`, (v) => CliUpdateStatus.parse(v)),
+    installCliUpdate: (request) =>
+      post("/setup/cli-updates", request, (v) => CliUpdateStatus.parse(v)),
     loginCommand: (tool) => post(`/setup/login/${tool}`, {}, (v) => LoginCommandResponse.parse(v)),
     refreshModels: (providerId) =>
       post(`/providers/${encodeURIComponent(providerId)}/refresh-models`, {}, (v) =>
@@ -232,6 +248,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     getUpdates: (o) =>
       get(`/updates${o?.refresh ? "?refresh=1" : ""}`, (v) => UpdateStatus.parse(v)),
     updates: httpUpdatesApi(http, origin),
+    getSystemUsage: () => get("/system/usage", (v) => SystemUsage.parse(v)),
     async completeSetup() {
       await post("/setup/complete");
     },
@@ -242,6 +259,8 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       const qs = params.size ? `?${params}` : "";
       return get(`/fs/list${qs}`, (v) => FsListResponse.parse(v));
     },
+
+    createDirectory: (input) => post("/fs/mkdir", input, (v) => FsCreateDirectoryResponse.parse(v)),
 
     getDiff: (id, scope) => post(`/sessions/${enc(id)}/diff`, scope, (v) => DiffResult.parse(v)),
     restoreFiles: (id, req) =>
@@ -265,7 +284,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
         SlashCommandList.parse(v),
       ),
     listProjectChecks: (id) =>
-      get(`/projects/${enc(id)}/checks`, (v) => ProjectChecksResponse.parse(v).checks),
+      get(`/projects/${enc(id)}/checks`, (v) => ProjectChecksResponse.parse(v)),
     openTerminal: (o) => openTerminalSocket(wsBase, o),
     artifactUrl: (id) => `${origin}/api/artifacts/${enc(id)}`,
     remoteImageUrl: async (url) => {
