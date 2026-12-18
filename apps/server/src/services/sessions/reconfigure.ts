@@ -1,7 +1,7 @@
 import type { AutonomyLevel, Session, UpdateSessionRequest } from "@codeden/contracts";
 import { type RunnerPort, runnerErrorCode } from "../runner-port";
 import { withLoopSetting } from "./checks";
-import { allowedLevel } from "./permissions";
+import { type AgentsUnrestrictedProjects, allowedLevel } from "./permissions";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 
 /**
@@ -56,6 +56,7 @@ export async function updateSession(
   runner: RunnerPort,
   id: string,
   req: UpdateSessionRequest,
+  agentsUnrestricted: AgentsUnrestrictedProjects,
 ): Promise<Session> {
   const change: PendingConfig = {};
   if (req.model !== undefined) change.model = req.model;
@@ -76,7 +77,9 @@ export async function updateSession(
   }));
   if (Object.keys(change).length > 0) setPending(repo, id, change);
   const live: LiveConfig = {};
-  if (req.autonomy !== undefined) live.autonomy = allowedLevel(session.autonomy, session);
+  if (req.autonomy !== undefined) {
+    live.autonomy = allowedLevel(session.autonomy, session, agentsUnrestricted);
+  }
   if (req.planMode !== undefined) live.planMode = session.planMode ?? false;
   if (Object.keys(live).length > 0) await applyLive(repo, runner, session.id, live);
   return session;
@@ -106,6 +109,7 @@ export async function applyPendingConfig(
   repo: SessionRepo,
   runner: RunnerPort,
   session: Session,
+  agentsUnrestricted: AgentsUnrestrictedProjects,
 ): Promise<string | undefined> {
   const meta = repo.find(session.id)?.startMeta as MetaWithPending | null | undefined;
   const pending = meta?.pendingConfig;
@@ -116,7 +120,7 @@ export async function applyPendingConfig(
       return rest;
     });
   // A level stored before #695 could be Unrestricted where it no longer may be.
-  const autonomy = pending.autonomy && allowedLevel(pending.autonomy, session);
+  const autonomy = pending.autonomy && allowedLevel(pending.autonomy, session, agentsUnrestricted);
   try {
     await runner.request({
       name: "session.configure",
