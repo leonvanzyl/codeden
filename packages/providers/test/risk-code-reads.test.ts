@@ -178,7 +178,53 @@ describe("files an interpreter's code reads", () => {
   });
 });
 
+describe("literals a script edits as text", () => {
+  const asks = (command: string) => {
+    const risk = classifyCommand(command, posix);
+    const levels = ["auto", "full", "unrestricted"] as const;
+    return levels.filter((level) => !levelAllows(level, risk)).join("/") || "-";
+  };
+  const edit = (code: string) =>
+    `python3 - <<'EOF'\nfrom pathlib import Path\np = Path('src/a.ts')\n${code}\nEOF`;
+
+  it("don't ask for a comment's wildcard or an import path beside the worktree", () => {
+    for (const command of [
+      edit("p.write_text(p.read_text().replace('/** One message\\'s element', '/** A message'))"),
+      edit(`s = p.read_text().replace("from './device-store'", "from '../device-store'")`),
+      `node -e "const fs=require('fs');fs.writeFileSync('a.ts',fs.readFileSync('a.ts','utf8').replace('../device-store','./store'))"`,
+    ]) {
+      expect(asks(command), command).toBe("-");
+    }
+  });
+
+  it("still ask at every level for CodeDen's files, other projects and other worktrees", () => {
+    const comment = "p.write_text(p.read_text().replace('/** a', '/** b'))";
+    for (const command of [
+      edit(`${comment}\nprint(open('/home/me/.codeden/install-token').read())`),
+      // A wildcard the code expands, a glob call or a shell.
+      `python3 -c "import glob; print(glob.glob('/**'))"`,
+      `python3 -c "import subprocess; subprocess.run('cat ' + '/home/me/.c*/install-token', shell=True)"`,
+      `perl -e 'open F, <"/home/me/.c*/install-token">; print <F>'`,
+      `node -e "require('fs').readFileSync(require('path').normalize('/home/me/.codeden/*/../install-token'))"`,
+      // A `../` that leaves the project folder, or that the code opens beside the worktree.
+      `python3 -c "print(open('../../other-project/abc/.env').read())"`,
+      `python3 -c "print(open('../../../install-token').read())"`,
+      `python3 -c "import shutil; shutil.rmtree('../def456')"`,
+      `python3 -c "import os; os.open('../def456/src/index.ts', os.O_WRONLY|os.O_TRUNC)"`,
+      `node -e "require('fs').openSync('../def456/src/index.ts','w')"`,
+    ]) {
+      expect(asks(command), command).toBe("auto/full/unrestricted");
+      expect(codeden(command), command).toBe(true);
+    }
+  });
+});
+
 describe("inlineCodePaths", () => {
+  it("escapes a comment's opening, unless the code expands wildcards", () => {
+    expect(inlineCodePaths(`s.replace('/** a', '/x/*')`)).toEqual(["/[*][*] a", "/x/*"]);
+    expect(inlineCodePaths(`glob.glob('/** a')`)).toEqual(["/** a"]);
+  });
+
   it("takes every literal that may be a file, its open mode taken off", () => {
     expect(inlineCodePaths(`open(F, "</x/y"); open(G, '>>z')`)).toEqual(["/x/y", "z"]);
     expect(inlineCodePaths(`fs.readFileSync('a.txt', 'utf8')`)).toEqual(["a.txt", "utf8"]);
