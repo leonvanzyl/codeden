@@ -1,11 +1,13 @@
 import type { Project, Session } from "@codeden/contracts";
 import { CODEDEN_HOME_RULE, rolePrompt } from "../services/orchestration/prompts";
-import { allowedLevel } from "../services/sessions/permissions";
 
 /** Name of CodeDen's MCP server inside agent sessions (tools appear as `codeden` tools). */
 export const MCP_SERVER_NAME = "codeden";
 
-/** What the CodeDen system prompt depends on: who started the session and where it works. */
+/**
+ * What the CodeDen system prompt depends on: who started the session and where it works.
+ * `autonomy` is the level the session runs at (`allowedLevel`), not the one stored on it.
+ */
 export type PromptSession = Pick<Session, "role" | "startedBy" | "worktreePath" | "autonomy">;
 
 /** The session's project, when it has one: GitHub projects get the pull request flow. */
@@ -45,7 +47,7 @@ function workspaceLine(session: PromptSession): string {
  */
 function permissionLine(session: PromptSession): string {
   const where = session.worktreePath ? "your worktree" : "your working directory";
-  switch (allowedLevel(session.autonomy, session)) {
+  switch (session.autonomy) {
     case "read_only":
       return "- Your permission level is Read-only: you can read and run the project's checks, but not edit files, commit or push. Report what you found instead of asking to change things.";
     case "supervised":

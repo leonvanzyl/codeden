@@ -10,11 +10,12 @@ const ENDED: readonly SessionStatus[] = ["completed", "failed", "stopped"];
 
 /**
  * The level `level` gives an agent session: Full where it would be Unrestricted on work the
- * factory, a PM, the orchestrator or an automation started, which the server refuses (#695).
+ * factory, a PM, the orchestrator or an automation started, which the server refuses (#695)
+ * unless the project lets agents run Unrestricted (`agentsUnrestricted`).
  */
-function levelFor(s: Session, level: AutonomyLevel): AutonomyLevel {
+function levelFor(s: Session, level: AutonomyLevel, agentsUnrestricted: boolean): AutonomyLevel {
   const agentWork = (s.forkedFrom?.startedBy ?? s.startedBy).kind !== "user";
-  return level === "unrestricted" && agentWork ? "full" : level;
+  return level === "unrestricted" && agentWork && !agentsUnrestricted ? "full" : level;
 }
 
 /**
@@ -28,6 +29,7 @@ export function sessionsKeepingLevel(
   sessions: readonly Session[],
   projectId: string,
   level: AutonomyLevel,
+  agentsUnrestricted = false,
 ): Session[] {
   return sessions.filter(
     (s) =>
@@ -35,7 +37,7 @@ export function sessionsKeepingLevel(
       s.role === "agent" &&
       !s.archivedAt &&
       !ENDED.includes(s.status) &&
-      s.autonomy !== levelFor(s, level),
+      s.autonomy !== levelFor(s, level, agentsUnrestricted),
   );
 }
 
@@ -70,12 +72,13 @@ export function planLevelChanges(
   keeping: readonly Session[],
   level: AutonomyLevel,
   providers: readonly ProviderInfo[],
+  agentsUnrestricted = false,
 ): LevelChange[] {
   return keeping
-    .filter((s) => s.role === "agent" && s.autonomy !== levelFor(s, level))
+    .filter((s) => s.role === "agent" && s.autonomy !== levelFor(s, level, agentsUnrestricted))
     .map((session) => {
       const live = providers.find((p) => p.id === session.provider)?.capabilities.liveAutonomy;
-      const to = levelFor(session, level);
+      const to = levelFor(session, level, agentsUnrestricted);
       return {
         session,
         from: session.autonomy,

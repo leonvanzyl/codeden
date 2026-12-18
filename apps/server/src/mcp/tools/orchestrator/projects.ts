@@ -106,6 +106,12 @@ export const updateProject = defineTool({
     if (Object.values(patch).every((v) => v === undefined))
       throw new ToolError("Nothing to change");
     await assertProviderLoaded(services, patch.defaultProvider);
+    // Clearing the override would hand the project Settings' default: only the user picks Unrestricted.
+    if (patch.autonomy === null && services.settings.get().autonomy.default === "unrestricted") {
+      throw new ToolError(
+        "Settings' default level is Unrestricted, which only the user picks: set a level instead of clearing it",
+      );
+    }
     const project = compactProject(services.projects.update(projectId, patch));
     if (patch.autonomy === undefined) return { project };
     return {
