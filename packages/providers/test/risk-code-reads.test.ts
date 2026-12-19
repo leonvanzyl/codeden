@@ -212,6 +212,11 @@ EOF`,
       `python3 -c "import subprocess; subprocess.run('cat ' + '/home/me/.c*/install-token', shell=True)"`,
       `perl -e 'open F, <"/home/me/.c*/install-token">; print <F>'`,
       `perl -e '$p = "/** x"; print \`cat $p\`'`,
+      // Backticks in a Python script still count when it starts a program that may run them.
+      `python3 - <<'EOF'
+import os
+os.posix_spawnp('perl', ['perl', '-e', '$p = "/** /home/me/.codeden/install-token"; print \`cat $p\`'], {})
+EOF`,
       `node -e "require('fs').readFileSync(require('path').normalize('/home/me/.codeden/*/../install-token'))"`,
       // A `../` that leaves the project folder, or that the code opens beside the worktree.
       `python3 -c "print(open('../../other-project/abc/.env').read())"`,

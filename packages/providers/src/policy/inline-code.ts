@@ -195,11 +195,11 @@ const literals = (code: string): string[] =>
   [...code.matchAll(LITERAL)].map((m) => unquoted(m[2] as string));
 
 /**
- * Calls that run a command: `os.system`, `subprocess.run`, `execSync`, `spawn`, `system`, PHP's
- * `shell_exec` and `proc_open`, Ruby's `Open3`.
+ * Calls that run a command: `os.system`, `subprocess.run`, `execSync`, `spawn`, `os.posix_spawn`,
+ * `system`, PHP's `shell_exec` and `proc_open`, Ruby's `Open3`.
  */
 const RUNS =
-  /\b(system|popen\w*|exec\w*|spawn\w*|subprocess|check_call|check_output|passthru|shell_exec|proc_open|Open3)\b/i;
+  /\b(system|popen\w*|exec\w*|(?:posix_)?spawn\w*|subprocess|check_call|check_output|passthru|shell_exec|proc_open|Open3)\b/i;
 /** A word a shell reads as it is written. */
 const PLAIN_WORD = /^[\w@%+=:,./\\~-]+$/;
 /** More literals than this are read one by one only. */
