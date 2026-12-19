@@ -179,8 +179,8 @@ describe("files an interpreter's code reads", () => {
 });
 
 describe("literals a script edits as text", () => {
-  const asks = (command: string) => {
-    const risk = classifyCommand(command, posix);
+  const asks = (command: string, ctx = posix) => {
+    const risk = classifyCommand(command, ctx);
     const levels = ["auto", "full", "unrestricted"] as const;
     return levels.filter((level) => !levelAllows(level, risk)).join("/") || "-";
   };
@@ -201,6 +201,19 @@ EOF`,
     ]) {
       expect(asks(command), command).toBe("-");
     }
+  });
+
+  it("don't ask for a range written backwards in Markdown text, outside CodeDen's home", () => {
+    // A wiki link (`[[watchtower-fleet]]`) holds `r-f`, which no expression class takes; the
+    // apostrophes in `"…"` make that text one literal, a name in the memory folder.
+    const memory = "/home/me/.claude/projects/-home-me-sysadmin/memory";
+    const command = `cd ${memory}/ && python3 - <<'EOF'
+p='ct126-n8n.md'; s=open(p).read()
+s=s.replace("**How to apply:** don't start it or re-enable onboot without asking.","**2026-12-19:** started again at the user's request (onboot still 0), n8n healthy, n8n.taikun.cc 200, Watchtower recreated per [[watchtower-fleet]]; first check found new n8n:latest + postgres:16, applied on the next daily run.\\n**How to apply:** don't re-enable onboot without asking.")
+s=s.replace('description: "','description: "running again since 2026-12-19 (onboot 0); ',1) if 'description: "' in s else s
+open(p,'w').write(s)
+EOF`;
+    expect(asks(command, { ...posix, notesRoots: [memory] })).toBe("-");
   });
 
   it("still ask at every level for CodeDen's files, other projects and other worktrees", () => {

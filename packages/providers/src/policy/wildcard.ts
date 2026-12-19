@@ -33,13 +33,9 @@ function tokens(pattern: string, literal = 0): Token[] {
       out.push({ kind: "star" });
     } else if (c === "?") {
       out.push({ kind: "one" });
-    } else if (c === "[" && pattern.indexOf("]", i + 2) > 0) {
-      const end = pattern.indexOf("]", i + 2);
-      const body = pattern
-        .slice(i + 1, end)
-        .replace(/^!/, "^")
-        .replace(/\\/g, "\\\\");
-      out.push({ kind: "class", body });
+    } else if (c === "[" && bracket(pattern, i)) {
+      const { end, body } = bracket(pattern, i) as { end: number; body?: string };
+      out.push(body === undefined ? { kind: "star" } : { kind: "class", body });
       i = end;
     } else {
       out.push({ kind: "char", char: c });
@@ -47,6 +43,60 @@ function tokens(pattern: string, literal = 0): Token[] {
   }
   return out;
 }
+
+/**
+ * The bracket expression opening at `pattern[i]`, read as a POSIX shell reads it: a `]` first (or
+ * after `!`/`^`) is a member, `\` escapes the next character, and `[:alpha:]`, `[=a=]`, `[.a.]` are
+ * members that may hold a `]`. Its last index and a regular expression class body, or undefined
+ * when it doesn't close, and `[` is then a plain character. A class naming a POSIX set, holding a
+ * `\` or a range written backwards (`[r-f]`, in text such as `[[watchtower-fleet]]`) has no body: it and
+ * the rest of its folder name up to the name's last `]` stand for any text (`*`), so it never
+ * matches less than a shell does (`.[r-fc]odede[n]` is `.codeden` to a shell).
+ */
+function bracket(pattern: string, i: number): { end: number; body?: string } | undefined {
+  let j = i + 1;
+  const negated = pattern[j] === "!" || pattern[j] === "^";
+  if (negated) j += 1;
+  const first = j;
+  let body = "";
+  let wide = false;
+  for (; j < pattern.length; j += 1) {
+    const c = pattern[j] as string;
+    if (c === "]" && j > first) {
+      try {
+        new RegExp(`[${body}]`);
+      } catch {
+        wide = true;
+      }
+      if (!wide) return { end: j, body: `${negated ? "^" : ""}${body}` };
+      // The command line may have lost a `\` before a `]` in it, so it reaches the last `]` of
+      // its folder name: any text, for every way a shell may read it.
+      const slash = pattern.indexOf("/", j);
+      return { end: pattern.lastIndexOf("]", slash < 0 ? pattern.length : slash) };
+    }
+    // A POSIX set only when well formed in this name (`[:alpha:]`, `[=o=]`, `[.o.]`): otherwise
+    // its `[` is a member, as in `[[:c]` (`[`, `:` or `c`).
+    const set = c === "[" ? POSIX_SET.exec(pattern.slice(j)) : null;
+    if (set) {
+      wide = true;
+      j += set[0].length - 1;
+      continue;
+    }
+    // A `\` may be an escape or, after the shell's quote removal (`[\\-z]` is `[\-z]` here), a
+    // member starting a range: read both ways.
+    if (c === "\\" && j + 1 < pattern.length) {
+      wide = true;
+      j += 1;
+    }
+    const member = pattern[j] as string;
+    body +=
+      c === "-" && j > first && pattern[j + 1] !== "]" ? "-" : member.replace(/[\\\]^[-]/, "\\$&");
+  }
+  return undefined;
+}
+
+/** A bracket expression's POSIX set: a class name, an equivalence class or a collating symbol. */
+const POSIX_SET = /^\[(?::[a-z]+:|=[^\]/]+=|\.[^\]/]+\.)\]/;
 
 /** `c` matched as itself in a regular expression. */
 const literalChar = (c: string) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
