@@ -842,7 +842,7 @@ export const SecretKey = z.enum([
 export type SecretKey = z.infer<typeof SecretKey>;
 
 export const SecretsStatus = z.object({
-  backend: z.enum(["keyring", "memory"]),
+  backend: z.enum(["keyring", "file", "memory"]),
   keys: z.array(z.object({ key: SecretKey, set: z.boolean() })),
 });
 export type SecretsStatus = z.infer<typeof SecretsStatus>;
