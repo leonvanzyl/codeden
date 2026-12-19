@@ -311,8 +311,8 @@ function classifyActions(
       const write = classifyWrite(target, here);
       if (write.risky && write.action !== "file_change") found.push(write);
     }
-    const files = new Set(inlineCodeFiles(text));
-    for (const item of inlineCodePaths(text)) {
+    const files = new Set(inlineCodeFiles(text, bin));
+    for (const item of inlineCodePaths(text, bin)) {
       const beside = !files.has(item) && besideWorktree(item, here);
       found.push(classifyRead(item, beside ? { ...here, codedenHome: undefined } : here));
     }

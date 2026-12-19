@@ -192,6 +192,12 @@ describe("literals a script edits as text", () => {
       edit("p.write_text(p.read_text().replace('/** One message\\'s element', '/** A message'))"),
       edit(`s = p.read_text().replace("from './device-store'", "from '../device-store'")`),
       `node -e "const fs=require('fs');fs.writeFileSync('a.ts',fs.readFileSync('a.ts','utf8').replace('../device-store','./store'))"`,
+      // Backticks in a Python script are text: Markdown in a comment, a template literal it writes.
+      `cd /home/me/.codeden/wt/repo/abc123/web && python3 - <<'EOF'
+def sub(p, old, new):
+    s=open(p).read(); open(p,"w").write(s.replace(old,new))
+sub("src/lib/a.ts", '''/** The bell's \`answer\` slot */''', '''export const answerFor = (id: () => string) => keep(() => \`card:\${id()}:answer\`);''')
+EOF`,
     ]) {
       expect(asks(command), command).toBe("-");
     }
@@ -205,6 +211,7 @@ describe("literals a script edits as text", () => {
       `python3 -c "import glob; print(glob.glob('/**'))"`,
       `python3 -c "import subprocess; subprocess.run('cat ' + '/home/me/.c*/install-token', shell=True)"`,
       `perl -e 'open F, <"/home/me/.c*/install-token">; print <F>'`,
+      `perl -e '$p = "/** x"; print \`cat $p\`'`,
       `node -e "require('fs').readFileSync(require('path').normalize('/home/me/.codeden/*/../install-token'))"`,
       // A `../` that leaves the project folder, or that the code opens beside the worktree.
       `python3 -c "print(open('../../other-project/abc/.env').read())"`,
