@@ -34,7 +34,7 @@ Look specifically for:
 
 ## 3. Act on the findings
 - **Small, clear defects** (a missing label, an overflow, a broken link): fix them, take a before and after screenshot, run the tests, and open one pull request with `create_pull_request`. Attach the screenshots with `attach_evidence` so they render in the PR.
-- **Larger findings:** if the project is on GitHub, open one issue per finding with `gh issue create` labelled `ui`, then call `attach_evidence` on that issue with the screenshot and a description: the page, the viewport, steps to reproduce, expected vs actual. Search existing issues first to avoid duplicates.
+- **Larger findings:** if the project has a connected repository provider (GitHub or Gitea), open one issue per finding with `create_issue` labelled `ui`, then call `attach_evidence` on that issue with the screenshot and a description: the page, the viewport, steps to reproduce, expected vs actual. Check existing issues with `list_issues` first to avoid duplicates.
 - Stop the dev server when you are done.
 
 ## 4. Finish

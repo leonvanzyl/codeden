@@ -64,7 +64,12 @@ import {
   httpSecretsApi,
   httpVoiceApi,
 } from "./http-features";
-import { httpGithubApi, httpOrchestrationApi, httpSessionConflictApi } from "./http-orchestration";
+import {
+  httpGithubApi,
+  httpOrchestrationApi,
+  httpRepoProvidersApi,
+  httpSessionConflictApi,
+} from "./http-orchestration";
 import { httpAuthApi, httpNetworkApi } from "./network-api";
 import { httpQueueApi } from "./queue-api";
 import { RealtimeSocket } from "./realtime-socket";
@@ -310,6 +315,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     voice: httpVoiceApi(http),
     orchestration: httpOrchestrationApi(http),
     github: httpGithubApi(http),
+    repoProviders: httpRepoProvidersApi(http),
   };
 }
 

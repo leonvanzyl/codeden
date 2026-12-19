@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort } from "./common";
+import { DEFAULT_GITHUB_PROVIDER_ID, ForgeProviderConfig } from "./forge";
 import { DEFAULT_ATTACHMENT_LIMIT_MB, MAX_ATTACHMENT_LIMIT_MB } from "./input";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
@@ -375,6 +376,20 @@ export const Settings = z.object({
       completedAt: z.iso.datetime().nullable().default(null),
     })
     .prefault({}),
+  /**
+   * User-configured repository providers (§9), such as self-hosted Gitea instances. Built-in
+   * GitHub (`"github"`) is always available and never stored here. Tokens live in the OS
+   * keychain (`forge.<id>.token`), never in `settings.json`.
+   */
+  repoProviders: z
+    .array(ForgeProviderConfig)
+    .default([])
+    .refine((list) => !list.some((p) => p.id === DEFAULT_GITHUB_PROVIDER_ID), {
+      message: 'Provider id "github" is reserved for built-in GitHub',
+    })
+    .refine((list) => new Set(list.map((p) => p.id)).size === list.length, {
+      message: "Repo provider ids must be unique",
+    }),
 });
 export type Settings = z.infer<typeof Settings>;
 /** Settings as accepted on input: any subset, defaults fill the rest. */

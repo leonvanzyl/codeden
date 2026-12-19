@@ -2,15 +2,17 @@ import { z } from "zod";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort, Timestamp } from "../common";
 import { ProjectExecution } from "../execution";
 import { AutonomyMode, DEFAULT_VISION_PATH, FactoryLimits } from "../factory";
+import { DEFAULT_GITHUB_BASE_URL, DEFAULT_GITHUB_PROVIDER_ID, ForgeRepo } from "../forge";
 
 /**
  * Something re-detecting a project's folder found that CodeDen does not apply on its own (§9).
- * `github_remote_missing`: a `github` project's folder no longer has a GitHub `origin` (removed,
- * pointing at another host, or no git checkout at all). The project keeps its GitHub
- * coordinates until the user restores the remote or disconnects GitHub.
+ * `github_remote_missing` / `forge_remote_missing`: a forge project's folder no longer has a
+ * matching remote on `origin` (removed, pointing at another host, or no git checkout at all).
+ * The project keeps its repository coordinates until the user restores the remote or switches
+ * the project to local-only.
  */
 export const ProjectRemoteWarning = z.object({
-  code: z.literal("github_remote_missing"),
+  code: z.enum(["github_remote_missing", "forge_remote_missing"]),
   /** What `origin` points at now, credentials removed; null when there is no `origin`. */
   remoteUrl: z.string().nullable(),
   detectedAt: Timestamp,
@@ -91,9 +93,14 @@ const projectBase = {
   /**
    * Set when re-detection found the folder's git remote out of step with the project (see
    * `ProjectRemoteWarning`); absent when all is well. Cleared by the next detection that finds
-   * the GitHub remote again, or by disconnecting GitHub.
+   * the forge remote again, or by switching the project to local-only.
    */
   remoteWarning: ProjectRemoteWarning.optional(),
+  /**
+   * When `"local"`, the user explicitly chose local-only for this project so re-detection will
+   * not auto-upgrade it when a forge remote exists on `origin`. Absent means `"auto"`.
+   */
+  forgeMode: z.enum(["auto", "local"]).optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
   archivedAt: Timestamp.nullable(),
@@ -109,18 +116,55 @@ export const GitHubRepo = z.object({
 export type GitHubRepo = z.infer<typeof GitHubRepo>;
 
 /**
- * A project. `github` projects get the full issue/PR/evidence flow; `local` projects
- * (no GitHub remote) get sessions, worktrees, checkpoints, diffs and automations only (§9).
- * The kind is detected when the project is added and again later (on server start, after
- * agent turns in local projects, on demand): a folder that gains a GitHub `origin` becomes a
- * `github` project. Losing the remote never downgrades a project on its own.
+ * A project. Forge projects (`github` or `gitea`) get the full issue/PR/evidence/factory flow;
+ * `local` projects get sessions, worktrees, checkpoints, diffs and automations only (§9).
+ * The kind is detected when the project is added and again later (or pinned explicitly in
+ * Project Settings). Losing the remote never downgrades a project on its own.
  */
 export const Project = z.discriminatedUnion("kind", [
-  z.object({ ...projectBase, kind: z.literal("github"), github: GitHubRepo }),
+  z.object({
+    ...projectBase,
+    kind: z.literal("github"),
+    github: GitHubRepo,
+    forge: ForgeRepo.optional(),
+  }),
+  z.object({
+    ...projectBase,
+    kind: z.literal("gitea"),
+    forge: ForgeRepo,
+  }),
   z.object({ ...projectBase, kind: z.literal("local") }),
 ]);
 export type Project = z.infer<typeof Project>;
 export type ProjectKind = Project["kind"];
+export type ForgeProject = Extract<Project, { kind: "github" | "gitea" }>;
+
+/** True when `project` is connected to a forge (GitHub or Gitea). */
+export function isForgeProject(project: Pick<Project, "kind">): project is ForgeProject {
+  return project.kind === "github" || project.kind === "gitea";
+}
+
+/**
+ * Normalized forge repository coordinates for any forge-backed project (GitHub or Gitea),
+ * or null for a `local` project.
+ */
+export function projectForge(project: Project): ForgeRepo | null {
+  if (project.kind === "gitea") return project.forge;
+  if (project.kind === "github") {
+    if (project.forge) return project.forge;
+    return {
+      providerId: DEFAULT_GITHUB_PROVIDER_ID,
+      providerType: "github",
+      baseUrl: DEFAULT_GITHUB_BASE_URL,
+      owner: project.github.owner,
+      repo: project.github.repo,
+      remoteUrl: project.github.remoteUrl,
+      defaultBranch: project.github.defaultBranch,
+      manual: false,
+    };
+  }
+  return null;
+}
 
 type Orderable = Pick<Project, "id" | "name" | "pinned" | "sortOrder">;
 

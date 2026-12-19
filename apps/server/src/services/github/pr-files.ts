@@ -1,18 +1,15 @@
-import type { GitHubRepo, GithubPrDiffFile, GithubPrFile } from "@codeden/contracts";
+import {
+  canonicalForgeBaseUrl,
+  type ForgeRepo,
+  type GitHubRepo,
+  type GithubPrDiffFile,
+  type GithubPrFile,
+} from "@codeden/contracts";
+import type { ForgeAdapter } from "../forge/types";
 import type { GithubClient } from "./client";
 
-/** A PR's changed files with their patches, as read from GitHub. */
+/** A PR's changed files with their patches, as read from the forge. */
 export type PrFileList = GithubPrDiffFile[];
-
-/** The fields of GitHub's `GET /pulls/:n/files` entries CodeDen reads. */
-interface RawPrFile {
-  filename: string;
-  status: string;
-  additions: number;
-  deletions: number;
-  patch?: string;
-  previous_filename?: string;
-}
 
 /** The characters git writes as a named C escape inside a quoted file name. */
 const NAMED_ESCAPES: Record<string, string> = {
@@ -72,17 +69,6 @@ export function toUnifiedPatch(
   return `diff --git ${a} ${b}\n--- ${oldName}\n+++ ${newName}\n${hunks}`;
 }
 
-function toDiffFile(raw: RawPrFile): GithubPrDiffFile {
-  const file: GithubPrFile = {
-    path: raw.filename,
-    ...(raw.previous_filename ? { previousPath: raw.previous_filename } : {}),
-    status: raw.status,
-    additions: raw.additions,
-    deletions: raw.deletions,
-  };
-  return { ...file, patch: toUnifiedPatch(file, raw.patch) };
-}
-
 /** A file without its patch, for `/api/prs/:id`. */
 export function withoutPatch({ patch: _patch, ...file }: GithubPrDiffFile): GithubPrFile {
   return file;
@@ -129,18 +115,18 @@ export class PrFilesCache {
   private readonly entries = new Map<string, Promise<PrFileList>>();
 
   constructor(
-    private readonly client: GithubClient,
+    private readonly readFiles: (repo: ForgeRepo, number: number) => Promise<PrFileList>,
     private readonly max = 8,
   ) {}
 
   /** A busy factory can track many more heads than fit in the patch cache.
    * Retain just the paths and counts for ordinary PRs, with the same key. */
   async metadata(
-    repo: GitHubRepo,
+    repo: ForgeRepo,
     number: number,
     at: { headSha: string | null; baseBranch: string },
   ) {
-    const key = `${repo.owner}/${repo.repo}#${number}@${at.headSha}:${at.baseBranch}`;
+    const key = `${repo.providerId}:${canonicalForgeBaseUrl(repo.baseUrl)}:${repo.owner}/${repo.repo}#${number}@${at.headSha}:${at.baseBranch}`;
     const hit = this.summaries.get(key);
     if (hit) return hit;
     const files = (await this.get(repo, number, at)).map(withoutPatch);
@@ -156,12 +142,12 @@ export class PrFilesCache {
 
   /** The files of PR `number` at `headSha`; read fresh (and not kept) without a head SHA. */
   get(
-    repo: GitHubRepo,
+    repo: ForgeRepo,
     number: number,
     at: { headSha: string | null; baseBranch: string },
   ): Promise<PrFileList> {
-    if (!at.headSha) return this.read(repo, number);
-    const key = `${repo.owner}/${repo.repo}#${number}@${at.headSha}:${at.baseBranch}`;
+    if (!at.headSha) return this.readFiles(repo, number);
+    const key = `${repo.providerId}:${canonicalForgeBaseUrl(repo.baseUrl)}:${repo.owner}/${repo.repo}#${number}@${at.headSha}:${at.baseBranch}`;
     const hit = this.entries.get(key);
     if (hit) {
       // Most recently used last.
@@ -169,7 +155,7 @@ export class PrFilesCache {
       this.entries.set(key, hit);
       return hit;
     }
-    const pending = this.read(repo, number);
+    const pending = this.readFiles(repo, number);
     this.entries.set(key, pending);
     pending.catch(() => {
       if (this.entries.get(key) === pending) this.entries.delete(key);
@@ -181,16 +167,9 @@ export class PrFilesCache {
     }
     return pending;
   }
+}
 
-  private read(repo: GitHubRepo, number: number): Promise<PrFileList> {
-    return this.client.run(async (octokit) => {
-      const files = await octokit.paginate(octokit.rest.pulls.listFiles, {
-        owner: repo.owner,
-        repo: repo.repo,
-        pull_number: number,
-        per_page: 100,
-      });
-      return files.map((f) => toDiffFile(f));
-    });
-  }
+/** Build a `PrFilesCache` backed by any `ForgeAdapter` lookup. */
+export function forgePrFilesCache(adapterFor: (repo: ForgeRepo) => ForgeAdapter): PrFilesCache {
+  return new PrFilesCache((repo, number) => adapterFor(repo).listPrFiles(repo, number));
 }

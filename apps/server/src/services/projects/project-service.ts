@@ -3,14 +3,22 @@ import { existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   ACTIVE_SESSION_STATUSES,
+  BUILTIN_GITHUB_PROVIDER,
   type CreateProjectRequest,
   type CreateProjectResponse,
   DEFAULT_VISION_PATH,
   type DisconnectGithubResponse,
   FactoryLimits,
+  type ForgeProviderConfig,
+  type ForgeRepo,
+  forgeCloneUrl,
+  forgeDisplayName,
   isFactoryMode,
+  isForgeProject,
   type Project,
   type ProjectDetection,
+  type ProjectForgeSelection,
+  projectForge,
   type RefreshProjectResponse,
   sortProjects,
   type UpdateProjectRequest,
@@ -28,10 +36,11 @@ import {
   detectProject,
   isDirectory,
   normalizeCloneUrl,
+  parseGenericGitRemote,
   redactUrls,
   sameRealPath,
 } from "./detect";
-import { type Reconciled, reconcileProject } from "./reconcile";
+import { type Reconciled, reconcileProject, withForge } from "./reconcile";
 
 export { redactUrls };
 
@@ -41,6 +50,8 @@ export interface ProjectServiceDeps {
   exec: Exec;
   /** Where clones go when the user doesn't pick a folder (`~/codeden-projects`). */
   projectsDir: string;
+  /** User-configured repo providers from settings (`Settings.repoProviders`). */
+  providers?: () => ForgeProviderConfig[];
 }
 
 const CLONE_TIMEOUT_MS = 10 * 60_000;
@@ -125,7 +136,9 @@ export class ProjectService {
     }
     if (!stat.isDirectory()) throw badRequest(`Not a folder: ${folder}`, "not_a_folder");
 
-    const detected = await detectProject(this.deps.exec, folder, { askOrigin: true });
+    const detected = await detectProject(this.deps.exec, folder, this.configuredProviders(), {
+      askOrigin: true,
+    });
     const path = detected.gitRoot ?? folder;
     const existing = this.list({ includeArchived: true }).find((p) => samePath(p.path, path));
     if (existing && existing.archivedAt === null) {
@@ -133,20 +146,27 @@ export class ProjectService {
     }
     const now = new Date().toISOString();
     if (existing) {
-      // Restored: take what the folder looks like today (it may have gained a GitHub remote).
+      // Restored: take what the folder looks like today (it may have gained a forge remote).
       const restored = { ...existing, archivedAt: null, updatedAt: now };
-      const { project } = this.reconcile(restored, detected, now);
+      const { project: reconciled } = this.reconcile(restored, detected, now);
+      const project = req.repoProvider
+        ? this.applyForgeSelection(reconciled, req.repoProvider, detected.remoteUrl, now)
+        : reconciled;
       this.deps.store.append([{ type: "project.updated", sessionId: null, payload: { project } }]);
       return { project, detected };
     }
-    const project = this.build(req, path, detected, now);
+    const built = this.build(req, path, detected, now);
+    const project = req.repoProvider
+      ? this.applyForgeSelection(built, req.repoProvider, detected.remoteUrl, now)
+      : built;
     this.deps.store.append([{ type: "project.created", sessionId: null, payload: { project } }]);
     return { project, detected };
   }
 
   update(id: string, patch: UpdateProjectRequest): Project {
     const current = this.get(id);
-    const next = { ...current, updatedAt: new Date().toISOString() } as Project;
+    const now = new Date().toISOString();
+    let next = { ...current, updatedAt: now } as Project;
     if (patch.name !== undefined) next.name = patch.name;
     Object.assign(next, defaultAgent(current, patch));
     if (patch.autonomy !== undefined) next.autonomy = patch.autonomy;
@@ -156,11 +176,14 @@ export class ProjectService {
     if (patch.pinned !== undefined) next.pinned = patch.pinned;
     // Applies to agent sessions opened from now on; running ones keep the environment they have.
     if (patch.agentCiEnv !== undefined) next.agentCiEnv = patch.agentCiEnv;
+    if (patch.repoProvider !== undefined) {
+      next = this.applyForgeSelection(next, patch.repoProvider, null, now);
+    }
     // Applies to sessions started from now on; running ones stay where they run.
     if (patch.execution !== undefined) {
-      if (patch.execution.backend === "docker" && current.kind !== "github") {
+      if (patch.execution.backend === "docker" && !isForgeProject(next)) {
         throw badRequest(
-          "Docker sandboxes need a GitHub project: each container clones the repository from GitHub",
+          "Docker sandboxes need a connected repository provider: each container clones the repository",
           "backend_unavailable",
         );
       }
@@ -170,6 +193,72 @@ export class ProjectService {
       { type: "project.updated", sessionId: null, payload: { project: next } },
     ]);
     return next;
+  }
+
+  /**
+   * Async variant of `update` used by `PATCH /api/projects/:id` when `repoProvider` changes:
+   * reads `origin` from disk to infer `owner/repo` on `pinned` if omitted, or runs a fresh
+   * detection when switching back to `auto`.
+   */
+  async updateWithDetection(id: string, patch: UpdateProjectRequest): Promise<Project> {
+    if (
+      patch.repoProvider?.mode === "pinned" &&
+      (!patch.repoProvider.owner || !patch.repoProvider.repo)
+    ) {
+      const current = this.get(id);
+      const existing = projectForge(current);
+      if (!existing && isDirectory(current.path)) {
+        const detected = await detectProject(
+          this.deps.exec,
+          current.path,
+          this.configuredProviders(),
+        );
+        const parsed = detected.remoteUrl ? parseGenericGitRemote(detected.remoteUrl) : null;
+        if (parsed) {
+          patch = {
+            ...patch,
+            repoProvider: {
+              ...patch.repoProvider,
+              owner: patch.repoProvider.owner ?? parsed.owner,
+              repo: patch.repoProvider.repo ?? parsed.repo,
+            },
+          };
+        }
+      }
+    }
+    const updated = this.update(id, patch);
+    if (patch.repoProvider?.mode === "auto") {
+      return (await this.refresh(id)).project;
+    }
+    return updated;
+  }
+
+  /** Propagate a provider's updated `baseUrl` into all projects currently linked to it. */
+  syncProviderBaseUrl(providerId: string, baseUrl: string): number {
+    const now = new Date().toISOString();
+    let changed = 0;
+    for (const project of this.list({ includeArchived: true })) {
+      const forge = projectForge(project);
+      if (!forge || forge.providerId !== providerId || forge.baseUrl === baseUrl) continue;
+      const nextForge = {
+        ...forge,
+        baseUrl,
+        ...(forge.manual
+          ? { remoteUrl: forgeCloneUrl({ baseUrl, owner: forge.owner, repo: forge.repo }) }
+          : {}),
+      };
+      const next: Project =
+        project.kind === "gitea"
+          ? { ...project, forge: nextForge, updatedAt: now }
+          : project.kind === "github"
+            ? { ...project, forge: nextForge, updatedAt: now }
+            : project;
+      this.deps.store.append([
+        { type: "project.updated", sessionId: null, payload: { project: next } },
+      ]);
+      changed++;
+    }
+    return changed;
   }
 
   /**
@@ -244,7 +333,7 @@ export class ProjectService {
         detected: null,
       };
     }
-    const detected = await detectProject(this.deps.exec, before.path);
+    const detected = await detectProject(this.deps.exec, before.path, this.configuredProviders());
     // Re-read: another change (a rename, a pin) may have landed while git ran.
     return this.apply(id, detected);
   }
@@ -273,45 +362,119 @@ export class ProjectService {
   }
 
   /**
-   * Make a GitHub project local-only: the user's answer to a missing GitHub remote. Refused
-   * while `origin` still points to GitHub (the next check would connect it again) and in a
-   * factory mode (which needs GitHub). Synced issues and PRs stay in the database.
+   * Make a forge project local-only: the user's answer to a missing remote. Refused while
+   * `origin` still points to the forge (the next check would connect it again, unless switched
+   * via `repoProvider: { mode: "local" }`) and in a factory mode. Synced issues and PRs stay in
+   * the database.
    */
   async disconnectGithub(id: string): Promise<DisconnectGithubResponse> {
     const project = this.get(id);
-    if (project.kind !== "github") {
-      throw conflict(`${project.name} is not connected to GitHub`, "not_a_github_project");
+    const currentForge = projectForge(project);
+    if (!currentForge) {
+      throw conflict(`${project.name} is not connected to a repo provider`, "not_a_github_project");
     }
     if (isFactoryMode(project.autonomyMode)) {
       throw conflict(
-        "Switch the autonomy mode to assisted or manual before disconnecting GitHub",
+        "Switch the autonomy mode to assisted or manual before disconnecting the repo provider",
         "factory_mode",
       );
     }
     const detected = isDirectory(project.path)
-      ? await detectProject(this.deps.exec, project.path)
+      ? await detectProject(this.deps.exec, project.path, this.configuredProviders())
       : null;
-    if (detected?.github) {
-      const { owner, repo } = detected.github;
+    if (detected?.forge && !currentForge.manual) {
+      const { owner, repo, providerType } = detected.forge;
       throw conflict(
-        `origin still points to ${owner}/${repo} on GitHub; change or remove it first`,
+        `origin still points to ${owner}/${repo} on ${forgeDisplayName(providerType)}; change or remove it first`,
         "github_remote_present",
       );
     }
     const current = this.get(id);
-    if (current.kind !== "github") return { project: current };
-    const { github: _github, remoteWarning: _warning, ...rest } = current;
-    // Docker sandboxes clone from GitHub: a local project's sessions run locally again.
-    const next: Project = {
-      ...rest,
-      kind: "local",
-      execution: { backend: "local" },
-      updatedAt: new Date().toISOString(),
-    };
+    if (!isForgeProject(current)) return { project: current };
+    const next = this.toLocal(current, new Date().toISOString(), false);
     this.deps.store.append([
       { type: "project.updated", sessionId: null, payload: { project: next } },
     ]);
     return { project: next };
+  }
+
+  private configuredProviders(): ForgeProviderConfig[] {
+    return this.deps.providers?.() ?? [];
+  }
+
+  private findProvider(providerId: string): ForgeProviderConfig {
+    if (providerId === BUILTIN_GITHUB_PROVIDER.id) return BUILTIN_GITHUB_PROVIDER;
+    const found = this.configuredProviders().find((p) => p.id === providerId);
+    if (!found) {
+      throw badRequest(`Unknown repo provider: ${providerId}`, "unknown_repo_provider");
+    }
+    return found;
+  }
+
+  private toLocal(project: Project, now: string, pinLocal: boolean): Project {
+    const clean = { ...project } as Record<string, unknown>;
+    delete clean.github;
+    delete clean.forge;
+    delete clean.remoteWarning;
+    delete clean.forgeMode;
+    return {
+      ...(clean as Omit<Extract<Project, { kind: "local" }>, "kind" | "execution" | "updatedAt">),
+      kind: "local",
+      execution: { backend: "local" },
+      ...(pinLocal ? { forgeMode: "local" as const } : {}),
+      updatedAt: now,
+    };
+  }
+
+  private applyForgeSelection(
+    project: Project,
+    selection: ProjectForgeSelection,
+    detectedRemoteUrl: string | null,
+    now: string,
+  ): Project {
+    if (selection.mode === "local") {
+      if (isFactoryMode(project.autonomyMode)) {
+        throw conflict(
+          "Switch the autonomy mode to assisted or manual before switching to local-only",
+          "factory_mode",
+        );
+      }
+      return this.toLocal(project, now, true);
+    }
+    if (selection.mode === "auto") {
+      const clean = { ...project, updatedAt: now } as Record<string, unknown>;
+      delete clean.forgeMode;
+      const current = projectForge(project);
+      if (current?.manual) {
+        return withForge(clean as Project, { ...current, manual: false });
+      }
+      return clean as Project;
+    }
+    const provider = this.findProvider(selection.providerId);
+    const existing = projectForge(project);
+    const parsedRemote = detectedRemoteUrl ? parseGenericGitRemote(detectedRemoteUrl) : null;
+    const owner = selection.owner ?? existing?.owner ?? parsedRemote?.owner;
+    const repo = selection.repo ?? existing?.repo ?? parsedRemote?.repo;
+    if (!owner || !repo) {
+      throw badRequest(
+        "Specify owner and repo when selecting a repo provider for a project without a matching git remote",
+        "repo_coordinates_required",
+      );
+    }
+    const forge: ForgeRepo = {
+      providerId: provider.id,
+      providerType: provider.type,
+      baseUrl: provider.baseUrl,
+      owner,
+      repo,
+      remoteUrl:
+        detectedRemoteUrl ??
+        existing?.remoteUrl ??
+        forgeCloneUrl({ baseUrl: provider.baseUrl, owner, repo }),
+      defaultBranch: project.defaultBranch ?? existing?.defaultBranch ?? "main",
+      manual: true,
+    };
+    return { ...withForge(project, forge), updatedAt: now };
   }
 
   private reconcile(project: Project, detected: ProjectDetection, now: string): Reconciled {
@@ -353,9 +516,9 @@ export class ProjectService {
       updatedAt: now,
       archivedAt: null,
     };
-    return detected.github
-      ? { ...base, kind: "github", github: detected.github }
-      : { ...base, kind: "local" };
+    const local: Project = { ...base, kind: "local" };
+    if (detected.forge) return withForge(local, detected.forge);
+    return detected.github ? { ...base, kind: "github", github: detected.github } : local;
   }
 
   /** How many of the project's sessions are working or about to, archived ones included. */
@@ -393,7 +556,8 @@ export class ProjectService {
   }
 
   private async clone(source: Extract<CreateProjectRequest["source"], { type: "clone" }>) {
-    const { url, name } = normalizeCloneUrl(source.url);
+    const provider = source.providerId ? this.findProvider(source.providerId) : undefined;
+    const { url, name } = normalizeCloneUrl(source.url, provider);
     const dest = resolve(source.path ?? join(source.parentDir ?? this.deps.projectsDir, name));
     // Already a checkout of this repository (a reinstall, a second profile): add it as is.
     if ((await cloneDestination(this.deps.exec, dest, url)) === "reuse") return dest;

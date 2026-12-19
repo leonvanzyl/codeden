@@ -18,8 +18,12 @@ import type {
   BrowserTabResponse,
   BrowserTabsResponse,
   BrowserViewportSize,
+  CreateForgeProviderRequest,
   CreateGithubIssueRequest,
   DevServersResponse,
+  ForgeConnection,
+  ForgeProviderSummary,
+  ForgeProvidersResponse,
   GithubConnection,
   GithubIssue,
   GithubIssueDetails,
@@ -63,6 +67,7 @@ import type {
   TriageIssueRequest,
   TriageIssueResult,
   TtsRequest,
+  UpdateForgeProviderRequest,
   UserInputInit,
   VoiceListResponse,
   WhisperModelId,
@@ -261,4 +266,13 @@ export interface GithubApi {
     number: number,
     req: Pick<TriageIssueRequest, "decision"> & Partial<TriageIssueRequest>,
   ): Promise<TriageIssueResult>;
+}
+
+/** `/api/repo-providers`: configure GitHub & Gitea providers and test connections (§9). */
+export interface RepoProvidersApi {
+  list(check?: boolean): Promise<ForgeProvidersResponse>;
+  create(req: CreateForgeProviderRequest): Promise<ForgeProviderSummary>;
+  update(providerId: string, req: UpdateForgeProviderRequest): Promise<ForgeProviderSummary>;
+  remove(providerId: string): Promise<void>;
+  test(providerId: string): Promise<ForgeConnection>;
 }

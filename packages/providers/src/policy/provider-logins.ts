@@ -80,6 +80,9 @@ export function providerLoginFolders(ctx: PathContext): string[] {
     ...under("GH_CONFIG_DIR"),
     ...under("XDG_CONFIG_HOME", "gh"),
     ...under("APPDATA", "GitHub CLI"),
+    ...under("XDG_CONFIG_HOME", "tea"),
+    ...under("APPDATA", "tea"),
+    p.join(home, "Library", "Application Support", "tea"),
     ...under("CURSOR_CONFIG_DIR"),
     ...under("XDG_CONFIG_HOME", "cursor"),
   ];
@@ -153,7 +156,13 @@ function wildcardReaches(abs: string, folders: string[], ctx: PathContext): bool
   const p = pathApi(ctx);
   const candidates = [
     ...folders,
-    ...folders.flatMap((folder) => LOGIN_FILE_NAMES.map((name) => p.join(folder, name))),
+    ...folders.flatMap((folder) => {
+      const names =
+        p.basename(folder).toLowerCase() === "tea"
+          ? [...LOGIN_FILE_NAMES, "config.yml", "config.yaml"]
+          : LOGIN_FILE_NAMES;
+      return names.map((name) => p.join(folder, name));
+    }),
     p.join(homeOf(ctx), ".claude.json"),
   ];
   return candidates.some((candidate) => pattern.test(slashes(candidate)));

@@ -3,6 +3,7 @@ import {
   type FactoryLimits,
   isFactoryMode,
   type Project,
+  projectForge,
   ROOT_VISION_FILE,
 } from "@codeden/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -91,7 +92,8 @@ export function AutonomyDialog({
   }, [open, savedTuning]);
 
   const factory = isFactoryMode(mode);
-  const github = project.kind === "github";
+  const forge = projectForge(project);
+  const github = forge !== null;
   const visionOk = vision.data?.exists ?? false;
   const budgetOk = hasBudget(limits);
   const ready = !factory || (github && visionOk && budgetOk);
@@ -156,13 +158,13 @@ export function AutonomyDialog({
                 data-testid="mode-requirements"
               >
                 <Requirement ok={github}>
-                  A GitHub project{" "}
+                  A connected repository (GitHub or Gitea){" "}
                   <span className="text-muted-foreground">
-                    {project.kind === "github"
-                      ? `(${project.github.owner}/${project.github.repo})`
-                      : "— this folder has no GitHub remote, so there are no issues or PRs to merge"}
+                    {forge
+                      ? `(${forge.owner}/${forge.repo})`
+                      : "— this folder has no connected repo provider, so there are no issues or PRs to merge"}
                   </span>
-                  {project.kind !== "github" && (
+                  {!forge && (
                     <CheckRemoteButton projectId={project.id} layout="inline" className="mt-1.5" />
                   )}
                 </Requirement>

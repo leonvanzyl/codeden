@@ -2,10 +2,12 @@ import {
   type Automation,
   type AutomationLevel,
   type AutomationRun,
+  forgeIssueUrl,
   type GitHubIssueRef,
   type GithubIssue,
   type InboxItem,
   type Project,
+  projectForge,
   type StartedBy,
   StartSessionRequest,
   type StartSessionResponse,
@@ -106,7 +108,8 @@ export class TriageService {
     run: AutomationRun,
     issue: GithubIssue | GitHubIssueRef,
   ): Promise<string> {
-    if (project.kind !== "github") throw badRequest("Triage needs a GitHub project", "not_github");
+    if (!projectForge(project))
+      throw badRequest("Triage needs a connected repository provider project", "not_github");
     const policy = policyOf(automation);
     const canStart = policy.autoStart && project.autonomyMode !== "manual";
     const text = triageRequestText({ automation, run, issue, policy, canStart });
@@ -282,7 +285,7 @@ export class TriageService {
     number: number,
     synced: string | null,
   ): Promise<AuthorTrust> {
-    const viewer = await this.deps.github.viewerLogin().catch(() => null);
+    const viewer = await this.deps.github.viewerLogin(project.id).catch(() => null);
     const logins = trustedLogins(project.factoryLimits, viewer);
     if (isTrustedAuthor(synced, logins)) return { trusted: true, author: synced, checked: true };
     const live = await this.deps.github.issueAuthor(project.id, number).catch(() => null);
@@ -306,8 +309,10 @@ export class TriageService {
       const issue = rowToIssue(row);
       return { issue: { number, url: issue.url, title: issue.title }, author: issue.author };
     }
-    if (project.kind !== "github") throw badRequest("Triage needs a GitHub project", "not_github");
-    const url = `https://github.com/${project.github.owner}/${project.github.repo}/issues/${number}`;
+    const forge = projectForge(project);
+    if (!forge)
+      throw badRequest("Triage needs a connected repository provider project", "not_github");
+    const url = forgeIssueUrl(forge, number);
     return { issue: { number, url }, author: null };
   }
 }

@@ -44,6 +44,8 @@ export const githubPrs = sqliteTable(
     state: text("state").notNull(),
     url: text("url").notNull(),
     headBranch: text("head_branch").notNull(),
+    /** True when the PR's head branch lives in a fork rather than the base repository. */
+    headCrossRepository: integer("head_cross_repository", { mode: "boolean" }),
     baseBranch: text("base_branch").notNull(),
     /** Checks summary of the head commit (JSON). */
     checks: json<GithubChecksSummary>("checks"),

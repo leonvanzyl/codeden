@@ -1,17 +1,16 @@
-import type { GitHubRepo, GithubPr, RawEventEnvelope, Session } from "@codeden/contracts";
+import type { ForgeRepo, GithubPr, RawEventEnvelope, Session } from "@codeden/contracts";
 import { errorMessage } from "../errors";
+import type { ForgeAdapter } from "../forge/types";
 import type { InboxService } from "../inbox-service";
 import { type RunnerDeps, runnerErrorCode, runnerForSession } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
-import type { GithubClient } from "./client";
-import { commentOnIssue } from "./issues";
 
 export interface FollowUpDeps extends RunnerDeps {
-  client: GithubClient;
+  adapterFor: (repo: ForgeRepo) => ForgeAdapter;
   repo: SessionRepo;
   inbox: InboxService;
-  /** The GitHub coordinates of a project, or null for local projects. */
-  repoOf: (projectId: string) => GitHubRepo | null;
+  /** The forge coordinates of a project, or null for local projects. */
+  repoOf: (projectId: string) => ForgeRepo | null;
   log?: (message: string) => void;
 }
 
@@ -86,9 +85,9 @@ export class PrFollowUp {
     const issues = new Set(pr.linkedIssues);
     if (session.issue) issues.add(session.issue.number);
     const label = session.title ? `${session.title} (\`${session.id}\`)` : `\`${session.id}\``;
+    const adapter = this.deps.adapterFor(repo);
     for (const number of issues) {
-      await commentOnIssue(
-        { client: this.deps.client },
+      await adapter.commentOnIssue(
         repo,
         number,
         `Resolved by #${pr.number}, merged${pr.mergedAt ? ` at ${pr.mergedAt}` : ""}.\n\n<sub>CodeDen session ${label}</sub>`,

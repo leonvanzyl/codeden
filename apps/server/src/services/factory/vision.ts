@@ -52,6 +52,7 @@ changes that touch them; they go to your inbox.
 - \`**/auth/**\`
 - \`**/migrations/**\`
 - \`.github/workflows/**\`
+- \`.gitea/workflows/**\`
 - \`LICENSE\`
 - payments
 - licensing
@@ -62,6 +63,9 @@ export const DEPLOY_GLOBS = [
   ".github/workflows/*deploy*",
   ".github/workflows/*release*",
   ".github/workflows/*publish*",
+  ".gitea/workflows/*deploy*",
+  ".gitea/workflows/*release*",
+  ".gitea/workflows/*publish*",
   "**/Dockerfile",
   "**/fly.toml",
   "**/vercel.json",

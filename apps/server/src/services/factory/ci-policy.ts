@@ -40,8 +40,29 @@ export async function ciExpectation(
   pr: FactoryPr,
   reads?: PolicyReads,
 ): Promise<CiExpectation> {
-  const { owner, repo, defaultBranch } = github.githubRepo(projectId);
+  const { repo: forgeRepo, adapter } = github.adapterForProject(projectId);
+  const { owner, repo, defaultBranch } = forgeRepo;
   const branch = pr.baseBranch ?? defaultBranch;
+  if (forgeRepo.providerType !== "github") {
+    if (pr.mergeState === "blocked" || pr.mergeState === "unstable" || pr.checks === "pending")
+      return "unknown";
+    if (
+      pr.files.some((f) => f.startsWith(".gitea/workflows/") || f.startsWith(".github/workflows/"))
+    )
+      return "configured";
+    const key = JSON.stringify([projectId, branch]);
+    const read =
+      reads?.get(key) ??
+      adapter.actionsAvailable(forgeRepo).then((ok): Policy => {
+        if (ok === true) return "configured";
+        if (ok === false) return "absent";
+        return "unknown";
+      });
+    reads?.set(key, read);
+    const policy = await read;
+    if (policy === "configured" || policy === "absent") return policy;
+    return "unknown";
+  }
   const key = JSON.stringify([projectId, branch]);
   const read = reads?.get(key) ?? branchPolicy(github, owner, repo, branch);
   reads?.set(key, read);
@@ -58,7 +79,7 @@ export async function ciExpectation(
 
 /** Only the repository reads are shared within a verification batch. Each
  * PR still has its own branch filters, changed workflows and merge state. */
-type Policy = "required" | "unknown" | "absent" | string[];
+type Policy = "required" | "configured" | "unknown" | "absent" | string[];
 export type PolicyReads = Map<string, Promise<Policy>>;
 
 async function branchPolicy(

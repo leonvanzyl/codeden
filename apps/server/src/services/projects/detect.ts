@@ -1,6 +1,13 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { PackageManager, ProjectDetection } from "@codeden/contracts";
+import {
+  BUILTIN_GITHUB_PROVIDER,
+  DEFAULT_GITHUB_BASE_URL,
+  type ForgeProviderConfig,
+  type ForgeRepo,
+  type PackageManager,
+  type ProjectDetection,
+} from "@codeden/contracts";
 import { badRequest } from "../errors";
 import type { Exec } from "../exec";
 
@@ -25,11 +32,133 @@ export function parseGitHubRemote(url: string): { owner: string; repo: string } 
 }
 
 /**
- * Validate a clone source. Accepts GitHub URLs, `owner/repo` shorthand (expanded to an https
- * GitHub URL) and other git URLs (https, ssh, file). Never anything that git could read as an
- * option.
+ * Extract `owner/repo` from any standard git remote URL (http(s), ssh://, or scp-style
+ * `git@host:owner/repo.git`). Used to prefill repository coordinates when pinning a provider.
  */
-export function normalizeCloneUrl(input: string): { url: string; name: string } {
+export function parseGenericGitRemote(url: string): { owner: string; repo: string } | null {
+  const trimmed = url.trim();
+  const scp = /^[^@\s/]+@[^:\s/]+:([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(trimmed);
+  if (scp?.[1] && scp[2]) return { owner: scp[1], repo: scp[2] };
+  try {
+    const parsed = new URL(trimmed);
+    if (!/^https?:$|^ssh:$/i.test(parsed.protocol)) return null;
+    const parts = parsed.pathname
+      .replace(/^\/+|\/+$/g, "")
+      .split("/")
+      .filter(Boolean);
+    if (parts.length < 2) return null;
+    const owner = parts.at(-2);
+    const repo = parts.at(-1)?.replace(/\.git$/i, "");
+    if (owner && repo) return { owner, repo };
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function effectivePort(url: URL): string {
+  if (url.port) return url.port;
+  if (url.protocol === "https:") return "443";
+  if (url.protocol === "http:") return "80";
+  return "";
+}
+
+/** Match an HTTP(S), SSH, or SCP-style remote URL against a single repo provider config. */
+function matchProviderRemote(
+  remoteUrl: string,
+  provider: ForgeProviderConfig,
+): { owner: string; repo: string } | null {
+  const trimmed = remoteUrl.trim();
+  if (provider.id === BUILTIN_GITHUB_PROVIDER.id) return parseGitHubRemote(trimmed);
+
+  let base: URL;
+  try {
+    base = new URL(provider.baseUrl);
+  } catch {
+    return null;
+  }
+  const baseHost = base.hostname.toLowerCase();
+  const basePort = effectivePort(base);
+  const basePrefix = base.pathname.replace(/^\/+|\/+$/g, "");
+  const sshHosts = new Set<string>([baseHost]);
+  if (provider.sshHost) sshHosts.add(provider.sshHost.trim().toLowerCase());
+
+  // 1. HTTP(S) remote URL: match hostname, port, and optional baseUrl subpath prefix.
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.hostname.toLowerCase() !== baseHost) return null;
+      if (effectivePort(parsed) !== basePort) return null;
+      const parts = parsed.pathname
+        .replace(/^\/+|\/+$/g, "")
+        .split("/")
+        .filter(Boolean);
+      const prefixParts = basePrefix ? basePrefix.split("/").filter(Boolean) : [];
+      if (parts.length !== prefixParts.length + 2) return null;
+      for (let i = 0; i < prefixParts.length; i++) {
+        if (parts[i]?.toLowerCase() !== prefixParts[i]?.toLowerCase()) return null;
+      }
+      const owner = parts[prefixParts.length];
+      const repo = parts[prefixParts.length + 1]?.replace(/\.git$/i, "");
+      return owner && repo ? { owner, repo } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // 2. SCP-style SSH URL: `git@host:owner/repo(.git)`
+  const scp = /^[^@\s/]+@([^:\s/]+):([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(trimmed);
+  if (scp?.[1] && scp[2] && scp[3]) {
+    if (sshHosts.has(scp[1].toLowerCase())) return { owner: scp[2], repo: scp[3] };
+    return null;
+  }
+
+  // 3. `ssh://git@host[:port]/owner/repo(.git)`
+  if (/^ssh:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (!sshHosts.has(parsed.hostname.toLowerCase())) return null;
+      const parts = parsed.pathname
+        .replace(/^\/+|\/+$/g, "")
+        .split("/")
+        .filter(Boolean);
+      if (parts.length !== 2) return null;
+      const owner = parts[0];
+      const repo = parts[1]?.replace(/\.git$/i, "");
+      return owner && repo ? { owner, repo } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Match a git remote URL against built-in GitHub and all user-configured repo providers.
+ * Returns the matched provider config and `owner/repo`, or null if no configured provider matches.
+ */
+export function parseForgeRemote(
+  url: string,
+  providers: readonly ForgeProviderConfig[] = [],
+): { provider: ForgeProviderConfig; owner: string; repo: string } | null {
+  const candidates = [BUILTIN_GITHUB_PROVIDER, ...providers];
+  for (const provider of candidates) {
+    const matched = matchProviderRemote(url, provider);
+    if (matched) return { provider, ...matched };
+  }
+  return null;
+}
+
+/**
+ * Validate a clone source. Accepts any git URL (http, https, ssh, scp-style, file) or
+ * `owner/repo` shorthand (expanded against `provider.baseUrl`, defaulting to GitHub). Never
+ * accepts anything git could read as an option.
+ */
+export function normalizeCloneUrl(
+  input: string,
+  provider?: Pick<ForgeProviderConfig, "baseUrl">,
+): { url: string; name: string } {
   const value = input.trim();
   if (!value || value.startsWith("-") || /\s/.test(value)) {
     throw badRequest("Enter a git URL or owner/repo", "invalid_clone_url");
@@ -37,9 +166,10 @@ export function normalizeCloneUrl(input: string): { url: string; name: string } 
   if (/^[\w.-]+\/[\w.-]+$/.test(value)) {
     const [owner, repo] = value.split("/") as [string, string];
     const cleanRepo = repo.replace(/\.git$/, "");
-    return { url: `https://github.com/${owner}/${cleanRepo}.git`, name: cleanRepo };
+    const base = (provider?.baseUrl ?? DEFAULT_GITHUB_BASE_URL).replace(/\/+$/, "");
+    return { url: `${base}/${owner}/${cleanRepo}.git`, name: cleanRepo };
   }
-  if (!/^(https?:\/\/|ssh:\/\/|git@[\w.-]+:|file:\/\/)/i.test(value)) {
+  if (!/^(https?:\/\/|ssh:\/\/|[\w.-]+@[\w.-]+:|file:\/\/)/i.test(value)) {
     throw badRequest("Unsupported clone URL", "invalid_clone_url");
   }
   const last = value.replace(/\/+$/, "").split(/[/:]/).at(-1) ?? "";
@@ -140,6 +270,7 @@ function baseDetection(dir: string, root: string | null): ProjectDetection {
     gitRoot: root ? resolve(root) : null,
     remoteUrl: null,
     github: null,
+    forge: null,
     defaultBranch: null,
     currentBranch: null,
     packageManager,
@@ -163,14 +294,15 @@ export function detectPlainFolder(dir: string): ProjectDetection | null {
 }
 
 /**
- * Inspect a folder: git checkout, remote, GitHub coordinates, branches, package manager.
- * `askOrigin` also asks the remote for its default branch, a network call: adding a project
- * sets it; the checks that run at server start and after turns, which keep a stored default
- * branch, read only what the clone already has.
+ * Inspect a folder: git checkout, remote, forge coordinates (GitHub or Gitea), branches, package
+ * manager. `askOrigin` also asks the remote for its default branch, a network call: adding a
+ * project sets it; the checks that run at server start and after turns, which keep a stored
+ * default branch, read only what the clone already has.
  */
 export async function detectProject(
   exec: Exec,
   dir: string,
+  providers: readonly ForgeProviderConfig[] = [],
   opts: { askOrigin?: boolean } = {},
 ): Promise<ProjectDetection> {
   const root = await git(exec, dir, ["rev-parse", "--show-toplevel"]);
@@ -185,12 +317,35 @@ export async function detectProject(
   const remoteUrl = rawRemote ? redactUrls(rawRemote) : null;
   const defaultBranch =
     (rawRemote ? await originDefault(exec, dir, opts.askOrigin === true) : null) ?? current;
-  const gh = remoteUrl ? parseGitHubRemote(remoteUrl) : null;
+  const matched = remoteUrl ? parseForgeRemote(remoteUrl, providers) : null;
+  const forge: ForgeRepo | null =
+    matched && remoteUrl
+      ? {
+          providerId: matched.provider.id,
+          providerType: matched.provider.type,
+          baseUrl: matched.provider.baseUrl,
+          owner: matched.owner,
+          repo: matched.repo,
+          remoteUrl,
+          defaultBranch: defaultBranch ?? "main",
+          manual: false,
+        }
+      : null;
+  const github =
+    forge && forge.providerType === "github"
+      ? {
+          owner: forge.owner,
+          repo: forge.repo,
+          remoteUrl: forge.remoteUrl,
+          defaultBranch: forge.defaultBranch,
+        }
+      : null;
   return {
     ...base,
     remoteUrl,
     currentBranch: current,
     defaultBranch,
-    github: gh && remoteUrl ? { ...gh, remoteUrl, defaultBranch: defaultBranch ?? "main" } : null,
+    github,
+    forge,
   };
 }

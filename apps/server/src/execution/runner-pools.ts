@@ -1,8 +1,11 @@
 import { randomBytes } from "node:crypto";
 import {
   CODEDEN_VERSION,
+  DEFAULT_GITHUB_PROVIDER_ID,
+  type ForgeRepo,
   isFactorySession,
   type Project,
+  projectForge,
   type RunnerPool,
   type RunnerRecord,
   type Session,
@@ -17,6 +20,13 @@ import { BackendError } from "./backend";
 import type { RunnerLimits } from "./limits";
 import type { SandboxLinks } from "./sandbox-links";
 import type { SandboxServiceDeps } from "./sandboxes";
+
+function poolRepositoryKey(forge: Pick<ForgeRepo, "providerId" | "owner" | "repo">): string {
+  const slug = `${forge.owner}/${forge.repo}`.toLowerCase();
+  return forge.providerId === DEFAULT_GITHUB_PROVIDER_ID
+    ? slug
+    : `${forge.providerId.toLowerCase()}:${slug}`;
+}
 
 function sameGroup(r: RunnerRecord, projectId: string, scope: RunnerPool) {
   return (
@@ -88,11 +98,12 @@ export class RunnerPools {
   }
   scope(s: Session, p: Project | null, subscription: boolean): RunnerPool | undefined {
     const cfg = this.deps.settings?.();
+    const forge = p ? projectForge(p) : null;
     if (
       !cfg ||
       !this.deps.box?.recovery?.park ||
       !p ||
-      p.kind !== "github" ||
+      !forge ||
       s.role !== "agent" ||
       s.projectId !== p.id
     )
@@ -108,7 +119,7 @@ export class RunnerPools {
       provider: s.provider,
       purpose,
       identity: purpose === "personal" && subscription ? "subscription" : "delegated",
-      repository: `${p.github.owner}/${p.github.repo}`.toLowerCase(),
+      repository: poolRepositoryKey(forge),
       phase: "leased",
       since: new Date().toISOString(),
     };
@@ -118,19 +129,20 @@ export class RunnerPools {
     if (backend === "local") return { warm: false };
     const records = listRunnerRecords(this.deps.db);
     const cfg = this.deps.settings?.();
+    const forge = projectForge(p);
     let warm = false;
     try {
       if (
         backend === "upstash-box" &&
         trustedBuilder &&
-        p.kind === "github" &&
+        forge &&
         cfg?.factoryBoxProjects.includes(p.id) &&
         this.deps.box?.recovery?.park
       ) {
         const scope: RunnerPool = {
           purpose: "factory",
           provider,
-          repository: `${p.github.owner}/${p.github.repo}`.toLowerCase(),
+          repository: poolRepositoryKey(forge),
           identity: "delegated",
           phase: "leased",
           since: new Date().toISOString(),

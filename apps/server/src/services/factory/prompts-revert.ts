@@ -31,7 +31,7 @@ export function revertedPrompt(opts: {
     : `bring your change back (\`git cherry-pick ${mergeSha}\`)`;
   return [
     `**Revise (after a revert)**: your pull request #${prNumber} merged as ${mergeSha}, and CI on \`${branch}\` failed on that commit, so the factory reverted it${reverted}. \`${branch}\` is green again.`,
-    `- Failed on ${mergeSha.slice(0, 7)}: ${failed}. Read the logs with \`gh run list --commit ${mergeSha}\` and \`gh run view <run id> --log-failed\`.`,
+    `- Failed on ${mergeSha.slice(0, 7)}: ${failed}. Inspect the failing CI checks (or \`gh run list --commit ${mergeSha}\` / \`gh run view <run id> --log-failed\` on GitHub).`,
     "",
     `Start a new branch from the latest \`origin/${branch}\` (\`git fetch origin\`, then \`git switch -c <new branch> origin/${branch}\`), ${restore}, and fix what broke CI. Run the tests, commit, and open a new pull request with \`create_pull_request\` (#${prNumber} is merged, so it can't be reused), with a \`## Test results\` section and fresh test output attached with \`attach_evidence\`. Then call \`finish\`.`,
   ].join("\n");

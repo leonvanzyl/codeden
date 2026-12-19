@@ -1,4 +1,10 @@
-import type { CreateProjectRequest, Snapshot } from "@codeden/contracts";
+import {
+  BUILTIN_GITHUB_PROVIDER,
+  type CreateProjectRequest,
+  forgeDisplayName,
+  type ProjectForgeSelection,
+  type Snapshot,
+} from "@codeden/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { FolderOpen, GitBranch } from "lucide-react";
@@ -16,14 +22,17 @@ import {
 import { Input } from "@/components/ui/input";
 import { useClient } from "@/lib/api";
 import { platform } from "@/lib/platform";
-import { snapshotKey } from "@/lib/queries";
+import { snapshotKey, useSnapshotData } from "@/lib/queries";
 import { withCreatedProject } from "@/lib/snapshot-reducer";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui";
 import { FolderBrowser } from "./folder-browser";
 import { NativeFolderField } from "./native-folder-field";
 
-/** Pick a local folder (server-side picker) or clone a GitHub repo. Shared by setup and the sidebar. */
+const CLONE_URL_RE =
+  /^(?:https?:\/\/[^\s/]+\/[^\s]+\/[^\s]+|ssh:\/\/[^\s/]+\/[^\s]+\/[^\s]+|[\w.-]+@[\w.-]+:[^\s]+\/[^\s]+|[\w.-]+\/[\w.-]+)$/i;
+
+/** Pick a local folder (server-side picker) or clone from GitHub / Gitea. Shared by setup and sidebar. */
 export function ProjectSourcePicker({
   onCreated,
   submitLabel = "Add project",
@@ -33,9 +42,20 @@ export function ProjectSourcePicker({
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
+  const configured = useSnapshotData((s) => s.settings.repoProviders, []);
+  const allProviders = [BUILTIN_GITHUB_PROVIDER, ...configured];
+
   const [source, setSource] = useState<"folder" | "clone">("folder");
   const [folder, setFolder] = useState<string | null>(null);
   const [url, setUrl] = useState("");
+  const [cloneProviderId, setCloneProviderId] = useState<string>(BUILTIN_GITHUB_PROVIDER.id);
+  const [folderProviderChoice, setFolderProviderChoice] = useState<string>("auto");
+  const [folderOwner, setFolderOwner] = useState("");
+  const [folderRepo, setFolderRepo] = useState("");
+
+  const selectedCloneProvider =
+    allProviders.find((p) => p.id === cloneProviderId) ?? BUILTIN_GITHUB_PROVIDER;
+
   const create = useMutation({
     mutationFn: (input: CreateProjectRequest) => client.createProject(input),
     onSuccess: ({ project, detected }) => {
@@ -43,8 +63,17 @@ export function ProjectSourcePicker({
       queryClient.setQueryData<Snapshot>(snapshotKey, (s) =>
         s ? withCreatedProject(s, project) : s,
       );
+      const forge =
+        detected.forge ??
+        (detected.github
+          ? {
+              providerType: "github" as const,
+              owner: detected.github.owner,
+              repo: detected.github.repo,
+            }
+          : null);
       const facts = [
-        detected.github ? `GitHub ${detected.github.owner}/${detected.github.repo}` : null,
+        forge ? `${forgeDisplayName(forge.providerType)} ${forge.owner}/${forge.repo}` : null,
         detected.packageManager ? `Detected ${detected.packageManager}` : null,
         detected.suggestedSetupCommands.length
           ? `suggested setup: ${detected.suggestedSetupCommands.join(" && ")}`
@@ -57,10 +86,35 @@ export function ProjectSourcePicker({
     },
     onError: (e) => toast.error("Couldn't add the project", { description: e.message }),
   });
-  const valid =
-    source === "folder"
-      ? Boolean(folder)
-      : /^((https:\/\/|git@)github\.com[:/].+\/.+|[\w.-]+\/[\w.-]+)$/.test(url.trim());
+  const valid = source === "folder" ? Boolean(folder) : CLONE_URL_RE.test(url.trim());
+
+  const submit = () => {
+    if (source === "folder") {
+      const repoProvider: ProjectForgeSelection | undefined =
+        folderProviderChoice === "auto"
+          ? undefined
+          : folderProviderChoice === "local"
+            ? { mode: "local" }
+            : {
+                mode: "pinned",
+                providerId: folderProviderChoice,
+                ...(folderOwner.trim() ? { owner: folderOwner.trim() } : {}),
+                ...(folderRepo.trim() ? { repo: folderRepo.trim() } : {}),
+              };
+      create.mutate({
+        source: { type: "local", path: folder ?? "" },
+        ...(repoProvider ? { repoProvider } : {}),
+      });
+      return;
+    }
+    create.mutate({
+      source: {
+        type: "clone",
+        url: url.trim(),
+        providerId: selectedCloneProvider.id,
+      },
+    });
+  };
 
   return (
     // In a height-capped dialog the sources scroll and the submit row stays in view.
@@ -73,13 +127,13 @@ export function ProjectSourcePicker({
                 "folder",
                 FolderOpen,
                 "Local folder",
-                "Choose or create a folder; GitHub features turn on when it has a GitHub remote.",
+                "Choose or create a folder; GitHub or Gitea features turn on automatically when origin matches a provider.",
               ],
               [
                 "clone",
                 GitBranch,
-                "Clone from GitHub",
-                "Paste a repository URL and CodeDen clones it.",
+                "Clone repository",
+                "Clone from GitHub or any configured Gitea server by URL or owner/repo.",
               ],
             ] as const
           ).map(([id, Icon, title, desc]) => (
@@ -109,32 +163,86 @@ export function ProjectSourcePicker({
           ))}
         </div>
         {source === "folder" ? (
-          platform.capabilities.folderPicker ? (
-            <NativeFolderField value={folder} onChange={setFolder} />
-          ) : (
-            <FolderBrowser value={folder} onChange={setFolder} />
-          )
+          <div className="space-y-3">
+            {platform.capabilities.folderPicker ? (
+              <NativeFolderField value={folder} onChange={setFolder} />
+            ) : (
+              <FolderBrowser value={folder} onChange={setFolder} />
+            )}
+            {allProviders.length > 1 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <label className="text-xs text-muted-foreground" htmlFor="add-folder-provider">
+                    Repository provider
+                  </label>
+                  <select
+                    id="add-folder-provider"
+                    className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+                    value={folderProviderChoice}
+                    onChange={(e) => setFolderProviderChoice(e.target.value)}
+                  >
+                    <option value="auto">Auto-detect from origin</option>
+                    {allProviders.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.type === "gitea" ? "Gitea" : "GitHub"})
+                      </option>
+                    ))}
+                    <option value="local">Local only</option>
+                  </select>
+                </div>
+                {folderProviderChoice !== "auto" && folderProviderChoice !== "local" && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input
+                      value={folderOwner}
+                      onChange={(e) => setFolderOwner(e.target.value)}
+                      placeholder="Owner / org (optional if origin set)"
+                      className="font-mono text-xs"
+                    />
+                    <Input
+                      value={folderRepo}
+                      onChange={(e) => setFolderRepo(e.target.value)}
+                      placeholder="Repo name (optional if origin set)"
+                      className="font-mono text-xs"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         ) : (
-          <Input
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://github.com/owner/repo"
-            className="font-mono text-[13px]"
-            autoFocus
-          />
+          <div className="space-y-2.5">
+            {allProviders.length > 1 && (
+              <div className="flex items-center justify-between gap-3">
+                <label className="text-xs text-muted-foreground" htmlFor="clone-provider">
+                  Provider for owner/repo shorthand
+                </label>
+                <select
+                  id="clone-provider"
+                  className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+                  value={cloneProviderId}
+                  onChange={(e) => setCloneProviderId(e.target.value)}
+                  data-testid="clone-provider-select"
+                >
+                  {allProviders.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.baseUrl})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <Input
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder={`${selectedCloneProvider.baseUrl}/owner/repo or owner/repo`}
+              className="font-mono text-[13px]"
+              autoFocus
+            />
+          </div>
         )}
       </div>
       <div className="flex shrink-0 justify-end">
-        <Button
-          disabled={!valid || create.isPending}
-          onClick={() =>
-            create.mutate(
-              source === "folder"
-                ? { source: { type: "local", path: folder ?? "" } }
-                : { source: { type: "clone", url: url.trim() } },
-            )
-          }
-        >
+        <Button disabled={!valid || create.isPending} onClick={submit}>
           {create.isPending ? (source === "clone" ? "Cloning…" : "Adding…") : submitLabel}
         </Button>
       </div>
@@ -153,7 +261,8 @@ export function AddProjectDialog() {
         <DialogHeader className="shrink-0 pr-8">
           <DialogTitle>Add a project</DialogTitle>
           <DialogDescription>
-            GitHub repos get issues, PRs and evidence. Local folders work too.
+            GitHub and Gitea repos get issues, PRs, evidence and the factory. Local folders work
+            too.
           </DialogDescription>
         </DialogHeader>
         <ProjectSourcePicker

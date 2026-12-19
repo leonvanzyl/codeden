@@ -17,7 +17,7 @@ You are running the scheduled **refactor sweep** of {{project.name}} ({{date}}).
 ## 1. Pick one target
 - Read AGENTS.md / CLAUDE.md and `.codeden/notes.md` for conventions (file size limits, patterns to prefer or avoid).
 - Find candidates: files changed most often in the last 90 days (`git log --since=90.days --name-only --format= | sort | uniq -c | sort -rn | head -20`), the largest source files, obvious duplication, unused exports and dead code (use the project's linter or `ts-prune`/`knip`-style checks if already installed; do not add new tooling).
-- Skip anything with open pull requests touching it (`gh pr list` if on GitHub), generated files, migrations and vendored code.
+- Skip anything with open pull requests touching it (`list_pull_requests` if connected to a repo provider), generated files, migrations and vendored code.
 - Choose **one** target with the best value-to-risk ratio and call `report_progress` naming it and why.
 
 ## 2. Refactor safely

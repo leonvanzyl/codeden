@@ -155,10 +155,14 @@ export function GithubUnavailable({
   className?: string;
   action?: ReactNode;
 }) {
-  const title = localOnly ? "Local-only project" : "GitHub is not connected";
+  const providerName = connection?.providerName ?? "GitHub";
+  const title = localOnly ? "Local-only project" : `${providerName} is not connected`;
   const body = localOnly
-    ? "This project has no GitHub remote. Sessions, worktrees, diffs and automations work; issues, pull requests and evidence need a GitHub repository."
-    : (connection?.message ?? "Run `gh auth login` in a terminal, then refresh.");
+    ? "This project has no connected repository provider. Sessions, worktrees, diffs and automations work; issues, pull requests and evidence need a GitHub or Gitea repository."
+    : (connection?.message ??
+      (connection?.providerType === "gitea"
+        ? "Add a Personal Access Token in Settings → Repo providers, then refresh."
+        : "Run `gh auth login` in a terminal, then refresh."));
   return (
     <div
       className={cn(

@@ -28,6 +28,18 @@ export interface RestIssue {
   pull_request?: unknown;
 }
 
+const PR_URL_RE = /\/pulls?\/\d+(?:[/?#]|$)/i;
+
+/** True when a forge URL points to a pull request (`/pull/N` on GitHub, `/pulls/N` on Gitea). */
+export function isPullRequestUrl(url: string | null | undefined): boolean {
+  return Boolean(url && PR_URL_RE.test(url));
+}
+
+/** True when a REST issue entry actually represents a pull request. */
+export function isPullRequestIssue(raw: Pick<RestIssue, "pull_request" | "html_url">): boolean {
+  return Boolean(raw.pull_request) || isPullRequestUrl(raw.html_url);
+}
+
 /** GitHub's `state_reason` on a closed issue; `reopened` (an open issue) and unknown ones are null. */
 function stateReason(raw: RestIssue): GithubIssue["stateReason"] {
   if (raw.state !== "closed") return null;

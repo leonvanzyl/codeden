@@ -17,6 +17,7 @@ import { automations, inboxItems, sessions } from "../db/schema";
 import { isRemoteRequest } from "../security";
 import type { AppServices } from "../services/container";
 import { badRequest, forbidden } from "../services/errors";
+import { fetchRemoteImage } from "../services/remote-image";
 import { archivedSessionCounts, snapshotSessions } from "../services/sessions/archived";
 import { sessionSnapshot } from "../services/sessions/snapshot";
 import { agentConfigRoutes, sessionAgentConfigRoutes } from "./agent-config";
@@ -31,6 +32,7 @@ import { authRoutes, type NetworkRouteContext, networkRoutes } from "./network";
 import { conflictRoutes, orchestrationRoutes } from "./orchestration";
 import { projectRoutes } from "./projects";
 import { remoteImageRoutes } from "./remote-image";
+import { repoProviderRoutes } from "./repo-providers";
 import { searchRoutes } from "./search";
 import { sessionFileRoutes } from "./session-files";
 import { sessionRoutes } from "./sessions";
@@ -112,6 +114,7 @@ export function createApi(ctx: ApiContext) {
       .route("/factory", factoryRoutes(s))
       .route("/prs", prRoutes(s))
       .route("/github", githubRoutes(s))
+      .route("/repo-providers", repoProviderRoutes(s))
       .route("/sessions", sessionGithubRoutes(s))
       .route("/sessions", sessionRoutes(s, ctx.network.token))
       .route("/sessions", workbenchRoutes(s))
@@ -136,7 +139,20 @@ export function createApi(ctx: ApiContext) {
       .route("/system", systemUsageRoutes())
       .route("/updates", updateRoutes(s))
       .route("/artifacts", artifactRoutes(s))
-      .route("/remote-image", remoteImageRoutes())
+      .route(
+        "/remote-image",
+        remoteImageRoutes({
+          fetchImage: (url) =>
+            fetchRemoteImage(url, {
+              forgeAuth: async (target) => {
+                const provider = s.github.forges.matchByUrl(target);
+                if (provider?.type !== "gitea") return null;
+                const tok = await s.github.forges.adapter(provider.id).token();
+                return { baseUrl: provider.baseUrl, token: tok?.value ?? null };
+              },
+            }),
+        }),
+      )
       .route("/secrets", secretRoutes(s))
       .route("/network", networkRoutes(ctx.network))
       .route("/auth", authRoutes(ctx.network))
@@ -146,6 +162,12 @@ export function createApi(ctx: ApiContext) {
         const patch = (await c.req.json().catch(() => undefined)) as SettingsPatch | undefined;
         if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
           throw badRequest("Expected a JSON object");
+        }
+        if ("repoProviders" in patch) {
+          throw badRequest(
+            "Manage repository providers via /api/repo-providers",
+            "repo_providers_readonly",
+          );
         }
         if (
           patch.worktrees !== undefined &&

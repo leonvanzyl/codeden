@@ -103,7 +103,7 @@ export function prFeedbackFor(
       text: [
         `CI failed on your pull request #${pr.number} (commit ${short}). Failing checks:`,
         list,
-        "Read the failure logs (for GitHub Actions: `gh run view <run-id> --log-failed`), fix the cause, and push.",
+        "Inspect the failure details (check links above, `get_pr_status`, or `gh run view <run-id> --log-failed` on GitHub), fix the cause, and push.",
       ].join("\n"),
     });
   }
@@ -117,7 +117,7 @@ export function prFeedbackFor(
     out.push({
       kind: "changes_requested",
       key: `changes_requested:${head}`,
-      text: `${who} requested changes on your pull request #${pr.number}.${body}\n\nRead the review and its comments (\`gh pr view ${pr.number} --comments\`), address them, and push. ${PR_COMMENTS_ARE_INPUT}`,
+      text: `${who} requested changes on your pull request #${pr.number}.${body}\n\nRead the review and its comments (\`get_pr_status\` or \`gh pr view ${pr.number} --comments\` on GitHub), address them, and push. ${PR_COMMENTS_ARE_INPUT}`,
     });
   }
   if (pr.mergeable === "conflicting") {

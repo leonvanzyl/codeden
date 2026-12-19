@@ -31,6 +31,9 @@ export const ProjectRefreshOutcome = z.enum([
   "github_connected",
   "github_changed",
   "github_remote_missing",
+  "forge_connected",
+  "forge_changed",
+  "forge_remote_missing",
   "folder_missing",
 ]);
 export type ProjectRefreshOutcome = z.infer<typeof ProjectRefreshOutcome>;

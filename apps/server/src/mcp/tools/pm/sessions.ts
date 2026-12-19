@@ -1,8 +1,10 @@
 import {
   ConflictDecision,
   FACTORY_HOLD_REASON_MAX,
+  forgeIssueUrl,
   messageFrom,
   ProviderId,
+  projectForge,
   ReasoningEffort,
   SessionStatus,
   StartedBy,
@@ -92,11 +94,12 @@ export const startSession = defineTool({
       input.conflict?.resolution === "join" || input.conflict?.resolution === "skip";
     const provider =
       named ?? (startsNothing ? undefined : await fallbackProvider(services, project));
+    const forge = projectForge(project);
     const issue =
-      input.issueNumber && project.kind === "github"
+      input.issueNumber && forge
         ? {
             number: input.issueNumber,
-            url: `https://github.com/${project.github.owner}/${project.github.repo}/issues/${input.issueNumber}`,
+            url: forgeIssueUrl(forge, input.issueNumber),
           }
         : undefined;
     const req = StartSessionRequest.parse({

@@ -238,6 +238,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     store: opts.store,
     exec,
     projectsDir: opts.projectsDir ?? join(userHome, "codeden-projects"),
+    providers: () => opts.settings.get().repoProviders,
   });
   const sessionRepo = new SessionRepo(opts.db, opts.store);
   const uploads = new UploadStore(opts.paths.uploads);
@@ -259,10 +260,18 @@ export function createServices(opts: ServicesOptions): AppServices {
     return sessions.respond(sessionId, { requestId, response });
   });
   // Runners that don't share this disk clone the project and get git credentials per operation
-  // (§9.2). The token is read when an operation needs it, from the GitHub connection below.
+  // (§9.2). Tokens are read lazily from the configured forge providers below.
   const gitBroker =
     opts.gitBroker ??
-    createGitBroker({ exec, token: async () => (await github.auth.token())?.value ?? null });
+    createGitBroker({
+      exec,
+      token: async () => (await github.auth.token())?.value ?? null,
+      providers: () => opts.settings.get().repoProviders,
+      tokenForProvider: async (providerId) =>
+        (await github.forges.adapter(providerId).token())?.value ?? null,
+      usernameForProvider: async (providerId) =>
+        await github.forges.adapter(providerId).viewerLogin(),
+    });
   const meter = new StorageMeter(opts.paths.home);
   const launcher = new SessionLauncher({
     allocated: (path) => meter.invalidate(path),
@@ -363,6 +372,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     inbox,
     exec,
     secrets: opts.secrets,
+    getSettings: () => opts.settings.get(),
+    patchSettings: (patch) => {
+      const settings = opts.settings.update(patch);
+      opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]);
+      return settings;
+    },
+    userHome,
     home: opts.paths.home,
     git: gitBroker,
     ...opts.github,
@@ -453,7 +469,10 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.worktreeCleanup,
     log: opts.log,
   });
-  const previews = new FactoryPreviews(projects, new Checkout(opts.paths.home, exec));
+  const previews = new FactoryPreviews(
+    projects,
+    new Checkout(opts.paths.home, exec, () => opts.settings.get().repoProviders),
+  );
   const factory = new FactoryService({
     onMerged: (id) => previews.merged(id),
     placement: (project, id, trusted) =>

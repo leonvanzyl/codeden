@@ -1,5 +1,6 @@
 import {
   type CreateGithubIssueRequest,
+  type ForgeRepo,
   type GitHubRepo,
   GithubIssue,
   type GithubIssueComment,
@@ -12,14 +13,16 @@ import {
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
+import type { ForgeAdapter } from "../forge/types";
 import type { GithubClient } from "./client";
-import { diffIssue, type RestIssue, toGithubIssue } from "./diff";
+import { diffIssue, isPullRequestIssue, type RestIssue, toGithubIssue } from "./diff";
 import type { GithubStore } from "./store";
 
 export interface IssueDeps {
-  client: GithubClient;
+  adapter: ForgeAdapter;
   store: GithubStore;
   events: EventStore;
+  log?: (message: string) => void;
 }
 
 /** Longest issue or comment body kept (characters). */
@@ -30,10 +33,13 @@ const MAX_NEW_COMMENTS = 10;
 async function project(
   deps: IssueDeps,
   projectId: string,
-  repo: GitHubRepo,
+  repo: ForgeRepo,
   raw: RestIssue,
 ): Promise<GithubIssue> {
   const next = GithubIssue.parse(toGithubIssue(projectId, raw));
+  // PRs share the issue number space and `/issues/{n}` endpoint on GitHub and Gitea:
+  // reading or labeling a PR must never project it into `github_issues` or emit `issue.*`.
+  if (isPullRequestIssue(raw)) return next;
   const events = diffIssue(deps.store.issue(projectId, raw.number), next);
   // The stored row moves forward here, so its new comments are read now or never.
   await fillNewComments(deps, repo, events);
@@ -44,7 +50,7 @@ async function project(
 
 /**
  * The issue events not yet applied: the sync and a read or write of the same issue can both
- * diff it against the same stored row while they await GitHub, and only the first to append
+ * diff it against the same stored row while they await the forge, and only the first to append
  * may report the change. Call right before appending, with no await in between.
  */
 export function unapplied(store: Pick<GithubStore, "issue">, events: NewEvent[]): NewEvent[] {
@@ -53,7 +59,7 @@ export function unapplied(store: Pick<GithubStore, "issue">, events: NewEvent[])
     if (!e.type.startsWith("issue.") || !issue) return true;
     const stored = store.issue(issue.projectId, issue.number);
     if (!stored || stored.updatedAt < issue.updatedAt) return true;
-    // GitHub's `updated_at` is in whole seconds: a change in the same second as the stored row
+    // Forge `updated_at` is in whole seconds: a change in the same second as the stored row
     // keeps its time, so an equal time with different content is still new.
     return stored.updatedAt === issue.updatedAt && diffIssue(stored, issue).length > 0;
   });
@@ -62,12 +68,12 @@ export function unapplied(store: Pick<GithubStore, "issue">, events: NewEvent[])
 /**
  * Read the new comments of each `issue.commented`: those since the stored row, which every
  * path that stores an issue reports this way. Call before appending `events`. When none can
- * be read (an error, or GitHub not listing them yet) the event becomes an `issue.updated` of
+ * be read (an error, or the forge not listing them yet) the event becomes an `issue.updated` of
  * the comment count, so no `issue.commented` is ever empty.
  */
 export async function fillNewComments(
-  deps: Pick<IssueDeps, "client" | "store"> & { log?: (message: string) => void },
-  repo: GitHubRepo,
+  deps: Pick<IssueDeps, "adapter" | "store"> & { log?: (message: string) => void },
+  repo: ForgeRepo,
   events: NewEvent[],
 ): Promise<void> {
   for (const [index, e] of events.entries()) {
@@ -76,30 +82,23 @@ export async function fillNewComments(
     const prev = deps.store.issue(payload.issue.projectId, payload.issue.number);
     const added = Math.max(1, payload.issue.comments - (prev?.comments ?? 0));
     try {
-      const listed = await deps.client.run(async (octokit) => {
-        const res = await octokit.rest.issues.listComments({
-          owner: repo.owner,
-          repo: repo.repo,
-          issue_number: payload.issue.number,
-          per_page: 100,
-          ...(prev ? { since: prev.updatedAt } : {}),
-        });
-        return res.data;
+      const listed = await deps.adapter.listIssueComments(repo, payload.issue.number, {
+        ...(prev ? { since: prev.updatedAt } : {}),
       });
       payload.comments = listed.slice(-Math.min(added, MAX_NEW_COMMENTS)).map((c) => {
         const raw = c.body ?? "";
         const body = withoutMarker(raw);
         return {
           id: c.id,
-          author: c.user?.login ?? null,
+          author: c.author,
           body: body.length > BODY_LIMIT ? body.slice(0, BODY_LIMIT) : body,
-          createdAt: c.created_at,
-          url: c.html_url,
+          createdAt: c.createdAt,
+          url: c.url,
           fromCodeden: isCodedenComment(raw),
         };
       });
     } catch (error) {
-      deps.log?.(`github sync: comments of #${payload.issue.number}: ${errorMessage(error)}`);
+      deps.log?.(`forge sync: comments of #${payload.issue.number}: ${errorMessage(error)}`);
     }
     if (payload.comments.length === 0) {
       events[index] = {
@@ -111,41 +110,22 @@ export async function fillNewComments(
   }
 }
 
-async function readIssue(deps: IssueDeps, repo: GitHubRepo, number: number): Promise<RestIssue> {
-  return deps.client.run(async (octokit) => {
-    const res = await octokit.rest.issues.get({
-      owner: repo.owner,
-      repo: repo.repo,
-      issue_number: number,
-    });
-    return res.data as RestIssue;
-  });
-}
-
-/** An issue fresh from GitHub with its latest comments. */
+/** An issue fresh from the forge with its latest comments. */
 export async function getIssueDetails(
   deps: IssueDeps,
   projectId: string,
-  repo: GitHubRepo,
+  repo: ForgeRepo,
   number: number,
 ): Promise<GithubIssueDetails> {
-  const raw = await readIssue(deps, repo, number);
+  const raw = await deps.adapter.getIssue(repo, number);
   const issue = await project(deps, projectId, repo, raw);
-  const comments = await deps.client.run(async (octokit) => {
-    const res = await octokit.rest.issues.listComments({
-      owner: repo.owner,
-      repo: repo.repo,
-      issue_number: number,
-      per_page: 100,
-    });
-    return res.data.slice(-20);
-  });
+  const comments = (await deps.adapter.listIssueComments(repo, number)).slice(-20);
   const recentComments: GithubIssueComment[] = comments.map((c) => ({
     id: c.id,
-    author: c.user?.login ?? null,
-    body: withoutMarker(c.body ?? ""),
-    createdAt: c.created_at,
-    url: c.html_url,
+    author: c.author,
+    body: withoutMarker(c.body),
+    createdAt: c.createdAt,
+    url: c.url,
   }));
   return { ...issue, recentComments };
 }
@@ -153,19 +133,10 @@ export async function getIssueDetails(
 export async function createIssue(
   deps: IssueDeps,
   projectId: string,
-  repo: GitHubRepo,
+  repo: ForgeRepo,
   req: CreateGithubIssueRequest,
 ): Promise<GithubIssue> {
-  const raw = await deps.client.run(async (octokit) => {
-    const res = await octokit.rest.issues.create({
-      owner: repo.owner,
-      repo: repo.repo,
-      title: req.title,
-      body: req.body,
-      labels: req.labels,
-    });
-    return res.data as RestIssue;
-  });
+  const raw = await deps.adapter.createIssue(repo, req);
   return project(deps, projectId, repo, raw);
 }
 
@@ -188,7 +159,7 @@ export function withoutMarker(body: string): string {
 }
 
 export async function commentOnIssue(
-  deps: Pick<IssueDeps, "client">,
+  deps: { client: GithubClient },
   repo: GitHubRepo,
   number: number,
   body: string,
@@ -207,60 +178,34 @@ export async function commentOnIssue(
 export async function labelIssue(
   deps: IssueDeps,
   projectId: string,
-  repo: GitHubRepo,
+  repo: ForgeRepo,
   number: number,
   req: GithubLabelRequest,
 ): Promise<GithubIssue> {
-  await deps.client.run(async (octokit) => {
-    if (req.add.length > 0) {
-      await octokit.rest.issues.addLabels({
-        owner: repo.owner,
-        repo: repo.repo,
-        issue_number: number,
-        labels: req.add,
-      });
-    }
-    for (const name of req.remove) {
-      try {
-        await octokit.rest.issues.removeLabel({
-          owner: repo.owner,
-          repo: repo.repo,
-          issue_number: number,
-          name,
-        });
-      } catch (error) {
-        // Removing a label the issue doesn't have is not an error for us.
-        if ((error as { status?: number }).status !== 404) throw error;
-      }
-    }
-  });
-  return project(deps, projectId, repo, await readIssue(deps, repo, number));
+  const raw = await deps.adapter.labelIssue(repo, number, req);
+  return project(deps, projectId, repo, raw);
 }
 
 /** Apply a triage decision (§10): labels, comment, and optionally close. */
 export async function triageIssue(
   deps: IssueDeps,
   projectId: string,
-  repo: GitHubRepo,
+  repo: ForgeRepo,
   number: number,
   req: TriageIssueRequest,
 ): Promise<TriageIssueResult> {
   if (req.labels.length > 0 || req.removeLabels.length > 0) {
     await labelIssue(deps, projectId, repo, number, { add: req.labels, remove: req.removeLabels });
   }
-  const comment = req.comment ? await commentOnIssue(deps, repo, number, req.comment) : null;
+  const comment = req.comment ? await deps.adapter.commentOnIssue(repo, number, req.comment) : null;
   if (req.close) {
-    await deps.client.run((octokit) =>
-      octokit.rest.issues.update({
-        owner: repo.owner,
-        repo: repo.repo,
-        issue_number: number,
-        state: "closed",
-        state_reason: req.decision === "ready" ? "completed" : "not_planned",
-      }),
+    await deps.adapter.closeIssue(
+      repo,
+      number,
+      req.decision === "ready" ? "completed" : "not_planned",
     );
   }
-  const issue = await project(deps, projectId, repo, await readIssue(deps, repo, number));
+  const issue = await project(deps, projectId, repo, await deps.adapter.getIssue(repo, number));
   return {
     issue,
     decision: req.decision,

@@ -1,4 +1,10 @@
-import { type BackendStatus, isActiveSession, type Project } from "@codeden/contracts";
+import {
+  type BackendStatus,
+  isActiveSession,
+  isForgeProject,
+  type Project,
+  projectForge,
+} from "@codeden/contracts";
 import type { CodeDenClient } from "../client";
 import { ApiRequestError } from "../http";
 import { defaultFactoryLimits } from "./fixtures/ops";
@@ -34,7 +40,7 @@ function mockBackends(project?: Project): BackendStatus[] {
   };
   return [
     { backend: "local", available: true, code: "ok", version: null, reason: null, fix: null },
-    project && project.kind !== "github"
+    project && !isForgeProject(project)
       ? { ...docker, available: false, code: "unsupported_project", reason: NOT_GITHUB }
       : docker,
   ];
@@ -137,7 +143,7 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
     },
 
     async updateProject(id, patch) {
-      if (patch.execution?.backend === "docker" && find(id).kind !== "github") {
+      if (patch.execution?.backend === "docker" && !isForgeProject(find(id))) {
         throw new ApiRequestError(400, "backend_unavailable", NOT_GITHUB);
       }
       const project = {
@@ -170,23 +176,34 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
     // The mock has no folders to look at: every check finds the project as it is.
     async refreshProject(id) {
       const project = find(id);
-      const message =
-        project.kind === "github"
-          ? project.remoteWarning
-            ? `This folder has no GitHub remote on origin any more; GitHub features still use ${project.github.owner}/${project.github.repo}`
-            : `Connected to ${project.github.owner}/${project.github.repo}`
-          : "Still no GitHub remote on origin";
+      const forge = projectForge(project);
+      const message = forge
+        ? project.remoteWarning
+          ? `This folder has no remote on origin any more; repo features still use ${forge.owner}/${forge.repo}`
+          : `Connected to ${forge.owner}/${forge.repo}`
+        : "Still no matching repo provider remote on origin";
       const outcome = project.remoteWarning ? "github_remote_missing" : "unchanged";
       return later({ project, outcome, changed: false, message, detected: null }, 300);
     },
 
     async disconnectGithub(id) {
       const current = find(id);
-      if (current.kind !== "github") {
-        throw new ApiRequestError(409, "not_a_github_project", `${current.name} is not on GitHub`);
+      if (!isForgeProject(current)) {
+        throw new ApiRequestError(
+          409,
+          "not_a_github_project",
+          `${current.name} is not connected to a repo provider`,
+        );
       }
-      const { github: _github, remoteWarning: _warning, ...rest } = current;
-      const project: Project = { ...rest, kind: "local", updatedAt: new Date().toISOString() };
+      const { remoteWarning: _warning, ...rest } = current;
+      const clean = { ...rest } as Record<string, unknown>;
+      delete clean.github;
+      delete clean.forge;
+      const project: Project = {
+        ...(clean as Omit<Extract<Project, { kind: "local" }>, "kind">),
+        kind: "local",
+        updatedAt: new Date().toISOString(),
+      };
       world.emitDomain({ type: "project.updated", sessionId: null, payload: { project } });
       return later({ project }, 80);
     },
