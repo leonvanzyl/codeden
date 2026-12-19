@@ -130,8 +130,37 @@ const keyOf = (files: CompareFile[]) =>
  */
 function racingGithub(filesAt: Record<string, CompareFile[] | Error>, headSha = "A") {
   const compares: string[] = [];
+  const repo = {
+    providerId: "github",
+    providerType: "github" as const,
+    baseUrl: "https://github.com",
+    owner: "acme",
+    repo: "app",
+    remoteUrl: "https://github.com/acme/app.git",
+    defaultBranch: "main",
+    manual: false,
+  };
+  const adapter = {
+    compareCommits: async (_repo: unknown, base: string, head: string) => {
+      const basehead = `${base}...${head}`;
+      compares.push(basehead);
+      const at = filesAt[head];
+      if (at === undefined) throw new ServiceError(404, "github_not_found", "Not Found");
+      if (at instanceof Error) throw at;
+      return {
+        files: at.map((f) => ({
+          path: f.filename,
+          status: f.status,
+          patch: f.patch ?? null,
+          sha: f.sha ?? null,
+        })),
+        complete: at.length < 300,
+      };
+    },
+  };
   const github = {
-    githubRepo: () => ({ owner: "acme", repo: "app", defaultBranch: "main" }),
+    githubRepo: () => repo,
+    adapterForProject: () => ({ repo, adapter }),
     getPrDetails: async () => ({
       number: 7,
       url: "https://github.com/acme/app/pull/7",
@@ -150,22 +179,6 @@ function racingGithub(filesAt: Record<string, CompareFile[] | Error>, headSha = 
       // The listing was read after B landed.
       files: AT_B.map((f) => ({ path: f.filename, status: f.status, additions: 1, deletions: 0 })),
     }),
-    client: {
-      run: async (fn: (octokit: unknown) => Promise<unknown>) =>
-        fn({
-          rest: {
-            repos: {
-              compareCommitsWithBasehead: async ({ basehead }: { basehead: string }) => {
-                compares.push(basehead);
-                const at = filesAt[basehead.split("...")[1] ?? ""];
-                if (at === undefined) throw new ServiceError(404, "github_not_found", "Not Found");
-                if (at instanceof Error) throw at;
-                return { data: { files: at } };
-              },
-            },
-          },
-        }),
-    },
   } as unknown as GithubService;
   return { port: new GithubFactoryPort(github), compares };
 }

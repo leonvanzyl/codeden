@@ -1,15 +1,20 @@
-import type {
-  EventOf,
-  GitHubRepo,
-  GithubEventType,
-  GithubIssue,
-  GithubPr,
-  Project,
+import {
+  DEFAULT_GITHUB_BASE_URL,
+  DEFAULT_GITHUB_PROVIDER_ID,
+  type EventOf,
+  type ForgeRepo,
+  type GitHubRepo,
+  type GithubEventType,
+  type GithubIssue,
+  type GithubPr,
+  type Project,
+  projectForge,
+  sameForgeBaseUrl,
 } from "@codeden/contracts";
 import { eq } from "drizzle-orm";
 import { githubIssues, githubPrs, githubSyncState } from "../../db/schema";
 import type { Tx } from "../../events/projection-db";
-import { sameGithubRepo } from "../projects/reconcile";
+import { isPullRequestUrl } from "./diff";
 import { issueToRow, prToRow } from "./rows";
 
 /** A persisted GitHub domain event. */
@@ -26,6 +31,7 @@ export function isGithubEvent(e: { type: string }): e is GithubEvent {
 }
 
 function upsertIssue(tx: Tx, issue: GithubIssue, ts: string): void {
+  if (isPullRequestUrl(issue.url)) return;
   const row = issueToRow(issue, ts);
   tx.insert(githubIssues)
     .values(row)
@@ -42,15 +48,36 @@ function upsertPr(tx: Tx, pr: GithubPr, ts: string): void {
 }
 
 /**
- * True when a `project.updated` points an existing project at another GitHub repository, or
- * makes a local project a GitHub one. `before` is the stored row (`github` null when local).
+ * True when a `project.updated` points an existing project at another repository or forge
+ * provider, or makes a local project a forge-backed one.
  */
 export function githubRepoChanged(
-  before: { github: GitHubRepo | null } | undefined,
+  before: { github: GitHubRepo | null; forge?: ForgeRepo | null } | undefined,
   next: Project,
 ): boolean {
-  if (!before || next.kind !== "github") return false;
-  return !before.github || !sameGithubRepo(before.github, next.github);
+  const nextForge = projectForge(next);
+  if (!before || !nextForge) return false;
+  const prevForge: ForgeRepo | null =
+    before.forge ??
+    (before.github
+      ? {
+          providerId: DEFAULT_GITHUB_PROVIDER_ID,
+          providerType: "github",
+          baseUrl: DEFAULT_GITHUB_BASE_URL,
+          owner: before.github.owner,
+          repo: before.github.repo,
+          remoteUrl: before.github.remoteUrl,
+          defaultBranch: before.github.defaultBranch,
+          manual: false,
+        }
+      : null);
+  if (!prevForge) return true;
+  return (
+    prevForge.providerId !== nextForge.providerId ||
+    !sameForgeBaseUrl(prevForge.baseUrl, nextForge.baseUrl) ||
+    prevForge.owner.toLowerCase() !== nextForge.owner.toLowerCase() ||
+    prevForge.repo.toLowerCase() !== nextForge.repo.toLowerCase()
+  );
 }
 
 /**

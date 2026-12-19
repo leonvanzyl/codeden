@@ -40,7 +40,7 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "project.updated": {
       const { project } = e.payload;
       const before = tx
-        .select({ github: projects.github })
+        .select({ github: projects.github, forge: projects.forge })
         .from(projects)
         .where(eq(projects.id, project.id))
         .get();

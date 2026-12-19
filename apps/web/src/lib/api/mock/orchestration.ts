@@ -1,5 +1,9 @@
 import {
+  BUILTIN_GITHUB_PROVIDER,
   ConflictDecision,
+  type ForgeConnection,
+  ForgeProviderConfig,
+  type ForgeProviderSummary,
   type GithubConnection,
   type GithubPr,
   type GithubPrDetails,
@@ -29,7 +33,12 @@ const connection: GithubConnection = {
 
 type OrchestrationParts = Pick<
   CodeDenClient,
-  "orchestration" | "github" | "updateSession" | "listConflicts" | "resolveConflict"
+  | "orchestration"
+  | "github"
+  | "repoProviders"
+  | "updateSession"
+  | "listConflicts"
+  | "resolveConflict"
 >;
 
 interface Deps {
@@ -265,6 +274,133 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
         const issue = mockIssues.find((i) => i.projectId === projectId && i.number === number);
         if (!issue) throw new Error("Issue not found");
         return delay({ issue, decision: req.decision, commentUrl: null, closed: false });
+      },
+    },
+    repoProviders: {
+      list: async (check = false) => {
+        const list = [BUILTIN_GITHUB_PROVIDER, ...world.snapshot.settings.repoProviders];
+        const providers: ForgeProviderSummary[] = list.map((config) => ({
+          config,
+          builtIn: config.id === "github",
+          hasStoredToken: config.id !== "github",
+          connection: check
+            ? {
+                providerId: config.id,
+                providerType: config.type,
+                providerName: config.name,
+                baseUrl: config.baseUrl,
+                connected: true,
+                source: config.type === "github" ? "gh" : "keychain",
+                hasStoredToken: config.id !== "github",
+                login: "leon",
+                message: null,
+              }
+            : null,
+        }));
+        return delay({ providers });
+      },
+      create: async (req) => {
+        const id =
+          req.id ??
+          (req.name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-|-$/g, "") ||
+            "gitea");
+        const config = ForgeProviderConfig.parse({
+          id,
+          name: req.name,
+          type: req.type,
+          baseUrl: req.baseUrl,
+          sshHost: req.sshHost ?? null,
+          teaLogin: req.teaLogin ?? null,
+        });
+        const settings = {
+          ...world.snapshot.settings,
+          repoProviders: [...world.snapshot.settings.repoProviders, config],
+        };
+        world.emitDomain({ type: "settings.updated", sessionId: null, payload: { settings } });
+        const conn: ForgeConnection = {
+          providerId: id,
+          providerType: "gitea",
+          providerName: config.name,
+          baseUrl: config.baseUrl,
+          connected: Boolean(req.token),
+          source: req.token ? "keychain" : null,
+          hasStoredToken: Boolean(req.token),
+          login: req.token ? "leon" : null,
+          message: req.token ? null : "No token configured",
+        };
+        return delay({
+          config,
+          builtIn: false,
+          hasStoredToken: Boolean(req.token),
+          connection: conn,
+        });
+      },
+      update: async (id, req) => {
+        const existing = world.snapshot.settings.repoProviders.find((p) => p.id === id);
+        if (!existing && id !== "github") throw new Error("Unknown provider");
+        const next = existing
+          ? ForgeProviderConfig.parse({
+              ...existing,
+              ...(req.name !== undefined ? { name: req.name } : {}),
+              ...(req.baseUrl !== undefined ? { baseUrl: req.baseUrl } : {}),
+              ...(req.sshHost !== undefined ? { sshHost: req.sshHost } : {}),
+              ...(req.teaLogin !== undefined ? { teaLogin: req.teaLogin } : {}),
+            })
+          : BUILTIN_GITHUB_PROVIDER;
+        if (existing) {
+          const settings = {
+            ...world.snapshot.settings,
+            repoProviders: world.snapshot.settings.repoProviders.map((p) =>
+              p.id === id ? next : p,
+            ),
+          };
+          world.emitDomain({ type: "settings.updated", sessionId: null, payload: { settings } });
+        }
+        return delay({
+          config: next,
+          builtIn: id === "github",
+          hasStoredToken: !req.clearToken,
+          connection: {
+            providerId: next.id,
+            providerType: next.type,
+            providerName: next.name,
+            baseUrl: next.baseUrl,
+            connected: true,
+            source: next.type === "github" ? "gh" : "keychain",
+            hasStoredToken: !req.clearToken,
+            login: "leon",
+            message: null,
+          },
+        });
+      },
+      remove: async (id) => {
+        const settings = {
+          ...world.snapshot.settings,
+          repoProviders: world.snapshot.settings.repoProviders.filter((p) => p.id !== id),
+        };
+        world.emitDomain({ type: "settings.updated", sessionId: null, payload: { settings } });
+        return delay(undefined);
+      },
+      test: async (id) => {
+        const cfg =
+          id === "github"
+            ? BUILTIN_GITHUB_PROVIDER
+            : world.snapshot.settings.repoProviders.find((p) => p.id === id);
+        if (!cfg) throw new Error("Unknown provider");
+        return delay({
+          providerId: cfg.id,
+          providerType: cfg.type,
+          providerName: cfg.name,
+          baseUrl: cfg.baseUrl,
+          connected: true,
+          source: cfg.type === "github" ? "gh" : "keychain",
+          hasStoredToken: id !== "github",
+          login: "leon",
+          message: null,
+        });
       },
     },
   };

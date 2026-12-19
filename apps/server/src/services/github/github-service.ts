@@ -1,6 +1,10 @@
 import {
   type CreateGithubIssueRequest,
-  type GitHubRepo,
+  DEFAULT_GITHUB_PROVIDER_ID,
+  defaultSettings,
+  type ForgeConnection,
+  type ForgeProviderConfig,
+  type ForgeRepo,
   type GithubConnection,
   type GithubIssue,
   type GithubIssueDetails,
@@ -15,17 +19,22 @@ import {
   PrMergeState,
   type Project,
   parseGithubPrId,
+  projectForge,
   type RawEventEnvelope,
   type Session,
   type SessionGithubResponse,
+  type Settings,
   type TriageIssueRequest,
   type TriageIssueResult,
 } from "@codeden/contracts";
 import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
 import type { ArtifactService } from "../artifacts";
-import { badRequest, conflict, errorMessage, ServiceError } from "../errors";
+import { badRequest, conflict, errorMessage } from "../errors";
 import type { Exec } from "../exec";
+import { GithubForgeAdapter } from "../forge/github-adapter";
+import { ForgeRegistry } from "../forge/registry";
+import type { ForgeAdapter } from "../forge/types";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
@@ -39,12 +48,13 @@ import { GithubClient } from "./client";
 import { PrFollowUp } from "./follow-up";
 import { fetchPullRequests } from "./graphql";
 import * as issues from "./issues";
-import { PrFilesCache, readPrInfo, withoutPatch } from "./pr-files";
+import { forgePrFilesCache, type PrFilesCache, withoutPatch } from "./pr-files";
 import {
   type CreatePullRequestInput,
   type CreatePullRequestResult,
   createPullRequest,
   recordFetchedPr,
+  recordPr,
   refreshPr,
 } from "./pull-requests";
 import { PrReviewInbox } from "./review-inbox";
@@ -61,11 +71,16 @@ export interface GithubServiceDeps extends RunnerDeps {
   inbox: InboxService;
   exec: Exec;
   secrets: SecretStore;
+  /** Settings reader/writer for user-configured repo providers (`Settings.repoProviders`). */
+  getSettings?: () => Settings;
+  patchSettings?: (patch: { repoProviders: ForgeProviderConfig[] }) => Settings;
+  /** User home directory (used for locating `tea` CLI config on Gitea). */
+  userHome?: string;
   /** CodeDen's data directory: its credential files are never attached as evidence (§15). */
   home?: string;
   /** Brokers push credentials for runners that don't share this disk (§9.2). */
   git?: GitBroker;
-  /** `fetch` for Octokit and the API base URL (tests point them at a fake GitHub). */
+  /** `fetch` for GitHub Octokit and Gitea REST (tests point them at a fake forge). */
   fetch?: typeof fetch;
   baseUrl?: string;
   /** Poll intervals (ms): idle (default 60 s) and while a session PR is open (default 15 s). */
@@ -75,28 +90,52 @@ export interface GithubServiceDeps extends RunnerDeps {
 }
 
 /**
- * GitHub for CodeDen (§9): connection state, issue and PR sync, and the operations agents, PMs
- * and the UI share. Every method that needs GitHub takes a project id and fails with
- * `409 not_a_github_project` for local-only projects and `409 github_not_connected` without a
- * token; list reads never fail for those reasons (they return the projection and the state).
+ * Forge service for CodeDen (§9): connection state, issue and PR sync, and the operations agents,
+ * PMs and the UI share — seamlessly supporting built-in GitHub and any configured Gitea provider.
+ * Every method that needs a forge takes a project id and fails with `409 not_a_github_project`
+ * for local-only projects and `409 github_not_connected` without a token; list reads never fail
+ * for those reasons (they return the projection and the state).
  */
 export class GithubService {
   readonly auth: GithubAuth;
   readonly client: GithubClient;
+  readonly forges: ForgeRegistry;
   readonly data: GithubStore;
   readonly sync: GithubSync;
+  private readonly githubAdapter: GithubForgeAdapter;
   private readonly followUp: PrFollowUp;
   private readonly reviewInbox: PrReviewInbox;
   private readonly prFiles: PrFilesCache;
   private unsubscribe: (() => void) | undefined;
-  private login: { value: string; token: string } | null = null;
 
   constructor(private readonly deps: GithubServiceDeps) {
     this.auth = new GithubAuth({ exec: deps.exec, secrets: deps.secrets });
     this.client = new GithubClient({ auth: this.auth, fetch: deps.fetch, baseUrl: deps.baseUrl });
+    this.githubAdapter = new GithubForgeAdapter({
+      auth: this.auth,
+      client: this.client,
+      secrets: deps.secrets,
+      log: deps.log,
+    });
+    let fallbackSettings = defaultSettings();
+    this.forges = new ForgeRegistry({
+      github: this.githubAdapter,
+      secrets: deps.secrets,
+      getSettings: deps.getSettings ?? (() => fallbackSettings),
+      patchSettings:
+        deps.patchSettings ??
+        ((patch) => {
+          fallbackSettings = { ...fallbackSettings, ...patch };
+          return fallbackSettings;
+        }),
+      projects: () => deps.projects.list({ includeArchived: true }),
+      fetch: deps.fetch,
+      userHome: deps.userHome,
+      log: deps.log,
+    });
     this.data = new GithubStore(deps.db);
     this.sync = new GithubSync({
-      client: this.client,
+      adapterFor: (repo) => this.forges.adapterForRepo(repo),
       store: this.data,
       events: deps.store,
       projects: () => deps.projects.list(),
@@ -105,7 +144,7 @@ export class GithubService {
       log: deps.log,
     });
     this.followUp = new PrFollowUp({
-      client: this.client,
+      adapterFor: (repo) => this.forges.adapterForRepo(repo),
       repo: deps.repo,
       runner: deps.runner,
       runners: deps.runners,
@@ -114,12 +153,12 @@ export class GithubService {
       log: deps.log,
     });
     this.reviewInbox = new PrReviewInbox({ inbox: deps.inbox, repo: deps.repo });
-    this.prFiles = new PrFilesCache(this.client);
+    this.prFiles = forgePrFilesCache((repo) => this.forges.adapterForRepo(repo));
   }
 
   /**
    * Follow PR and issue events (merge follow-up, the `pr_review` inbox item, triage decisions of
-   * closed issues) and, unless `sync: false`, poll GitHub projects. Triage decisions whose issue
+   * closed issues) and, unless `sync: false`, poll forge projects. Triage decisions whose issue
    * was already closed when it starts resolve now.
    */
   start(opts: { sync?: boolean } = {}): void {
@@ -170,34 +209,31 @@ export class GithubService {
     this.unsubscribe = undefined;
   }
 
-  /** Whether GitHub is reachable with the user's `gh` login or keychain token. */
-  async connection(): Promise<GithubConnection> {
-    const token = await this.auth.token();
-    if (!token) {
-      return {
-        connected: false,
-        source: null,
-        login: null,
-        message: this.auth.lastReason() ?? "GitHub is not connected",
-      };
+  /** Whether built-in GitHub (or a specific provider id) is reachable. */
+  async connection(providerId = DEFAULT_GITHUB_PROVIDER_ID): Promise<GithubConnection> {
+    const conn = await this.forges.adapter(providerId).connection();
+    return toGithubConnection(conn);
+  }
+
+  /** Connection status for the forge backing a specific project. */
+  async connectionForProject(projectId: string): Promise<GithubConnection> {
+    const repo = this.repoOrNull(projectId);
+    if (!repo) return localConnection();
+    return toGithubConnection(await this.forges.adapterForRepo(repo).connection());
+  }
+
+  /** Resolve the `ForgeAdapter` for a project's configured repo provider. */
+  adapterForProject(projectId: string): { repo: ForgeRepo; adapter: ForgeAdapter } {
+    const repo = this.githubRepo(projectId);
+    return { repo, adapter: this.forges.adapterForRepo(repo) };
+  }
+
+  /** Trigger an immediate sync for every active project backed by `providerId` (e.g. after saving a token). */
+  syncSoonForProvider(providerId: string): void {
+    for (const project of this.deps.projects.list()) {
+      const repo = projectForge(project);
+      if (repo?.providerId === providerId) this.sync.soon(project.id, { now: true });
     }
-    if (this.login?.token !== token.value) {
-      try {
-        const login = await this.client.run(
-          async (o) => (await o.rest.users.getAuthenticated()).data.login,
-        );
-        this.login = { value: login, token: token.value };
-      } catch (error) {
-        const message = error instanceof ServiceError ? error.message : errorMessage(error);
-        return { connected: false, source: token.source, login: null, message };
-      }
-    }
-    return {
-      connected: true,
-      source: token.source,
-      login: this.login?.value ?? null,
-      message: null,
-    };
   }
 
   // ------------------------------------------------------------ issues (PM tools, UI)
@@ -217,9 +253,10 @@ export class GithubService {
     return all.filter((i) => wanted.every((l) => i.labels.includes(l))).slice(0, opts.limit ?? 100);
   }
 
-  /** One issue, fresh from GitHub, with its latest comments. */
+  /** One issue, fresh from the forge, with its latest comments. */
   getIssue(projectId: string, number: number): Promise<GithubIssueDetails> {
-    return issues.getIssueDetails(this.issueDeps(), projectId, this.githubRepo(projectId), number);
+    const { repo, adapter } = this.adapterForProject(projectId);
+    return issues.getIssueDetails(this.issueDeps(adapter), projectId, repo, number);
   }
 
   triageIssue(
@@ -227,11 +264,13 @@ export class GithubService {
     number: number,
     req: TriageIssueRequest,
   ): Promise<TriageIssueResult> {
-    return issues.triageIssue(this.issueDeps(), projectId, this.githubRepo(projectId), number, req);
+    const { repo, adapter } = this.adapterForProject(projectId);
+    return issues.triageIssue(this.issueDeps(adapter), projectId, repo, number, req);
   }
 
   createIssue(projectId: string, req: CreateGithubIssueRequest): Promise<GithubIssue> {
-    return issues.createIssue(this.issueDeps(), projectId, this.githubRepo(projectId), req);
+    const { repo, adapter } = this.adapterForProject(projectId);
+    return issues.createIssue(this.issueDeps(adapter), projectId, repo, req);
   }
 
   commentOnIssue(
@@ -239,11 +278,13 @@ export class GithubService {
     number: number,
     body: string,
   ): Promise<{ id: number; url: string }> {
-    return issues.commentOnIssue(this.issueDeps(), this.githubRepo(projectId), number, body);
+    const { repo, adapter } = this.adapterForProject(projectId);
+    return adapter.commentOnIssue(repo, number, body);
   }
 
   labelIssue(projectId: string, number: number, req: GithubLabelRequest): Promise<GithubIssue> {
-    return issues.labelIssue(this.issueDeps(), projectId, this.githubRepo(projectId), number, req);
+    const { repo, adapter } = this.adapterForProject(projectId);
+    return issues.labelIssue(this.issueDeps(adapter), projectId, repo, number, req);
   }
 
   // ------------------------------------------------------------ pull requests
@@ -253,31 +294,31 @@ export class GithubService {
     return this.data.prs(projectId, state, limit);
   }
 
-  /** A PR's state, checks, reviews and mergeability; re-read from GitHub unless `cached`. */
+  /** A PR's state, checks, reviews and mergeability; re-read from the forge unless `cached`. */
   async getPrStatus(
     projectId: string,
     number: number,
     opts: { cached?: boolean } = {},
   ): Promise<GithubPr> {
-    const repo = this.githubRepo(projectId);
+    const { repo, adapter } = this.adapterForProject(projectId);
     const cached = this.data.pr(projectId, number);
     if (opts.cached && cached) return cached;
-    return refreshPr(this.prDeps(), projectId, repo, number);
+    return refreshPr(this.prDeps(adapter), projectId, repo, number);
   }
 
   /** `/api/prs/:id`: status plus body, size and every changed file (without patches). */
   async getPrDetails(prId: string, opts: { factory?: boolean } = {}): Promise<GithubPrDetails> {
     const { projectId, number } = this.parsePrId(prId);
-    if (opts.factory) {
-      // One fresh snapshot for the final decision, including the head,
+    const { repo, adapter } = this.adapterForProject(projectId);
+    if (opts.factory && repo.providerType === "github") {
+      // One fresh GraphQL snapshot for the final decision, including the head,
       // checks and merge state. No second lookup against a different head.
       const read = (await this.factoryPrReads(projectId, [number])).get(number);
       if (read) return read();
     }
-    const repo = this.githubRepo(projectId);
-    const pr = await refreshPr(this.prDeps(), projectId, repo, number);
+    const pr = await refreshPr(this.prDeps(adapter), projectId, repo, number);
     const [info, files] = await Promise.all([
-      readPrInfo(this.client, repo, number),
+      adapter.getPrInfo(repo, number),
       this.prFiles.get(repo, number, pr),
     ]);
     return {
@@ -285,23 +326,50 @@ export class GithubService {
       body: info.body,
       additions: info.additions,
       deletions: info.deletions,
-      changedFiles: info.changedFiles,
+      changedFiles: info.changedFiles || files.length,
       mergeState: PrMergeState.parse(info.mergeableState),
       files: files.map(withoutPatch),
     };
   }
 
-  /** One GraphQL snapshot per 20 factory PRs. Record it on arrival so a slow
-   * file read never overwrites a later push. Fetch file lists on demand. */
+  /** One GraphQL snapshot per 20 factory PRs on GitHub (or per-PR REST reads on Gitea).
+   * Record it on arrival so a slow file read never overwrites a later push. Fetch file lists on demand. */
   async factoryPrReads(projectId: string, numbers: number[]) {
-    const repo = this.githubRepo(projectId);
-    const rows = await fetchPullRequests(this.client, repo.owner, repo.repo, numbers, true);
+    const { repo, adapter } = this.adapterForProject(projectId);
     const reads = new Map<number, () => Promise<GithubPrDetails>>();
+    if (repo.providerType !== "github") {
+      const fetched = await adapter.fetchPullRequests(
+        projectId,
+        repo,
+        numbers,
+        (_head, num) => this.data.pr(projectId, num)?.sessionId ?? null,
+      );
+      for (const item of fetched) {
+        const pr = recordPr(this.prDeps(adapter), projectId, item.pr, item.viewer);
+        reads.set(pr.number, async () => {
+          const [info, files] = await Promise.all([
+            adapter.getPrInfo(repo, pr.number),
+            this.prFiles.metadata(repo, pr.number, pr),
+          ]);
+          return {
+            ...pr,
+            body: info.body,
+            additions: info.additions,
+            deletions: info.deletions,
+            changedFiles: info.changedFiles || files.length,
+            mergeState: PrMergeState.parse(info.mergeableState),
+            files,
+          };
+        });
+      }
+      return reads;
+    }
+    const rows = await fetchPullRequests(this.client, repo.owner, repo.repo, numbers, true);
     for (const row of rows) {
       const { number, body, additions, deletions, changedFiles, mergeStateStatus } = row.node;
       if (additions == null || deletions == null || changedFiles == null || !mergeStateStatus)
         continue;
-      const pr = recordFetchedPr(this.prDeps(), projectId, row);
+      const pr = recordFetchedPr(this.prDeps(adapter), projectId, row);
       reads.set(number, async () => ({
         ...pr,
         body,
@@ -318,31 +386,21 @@ export class GithubService {
   /** `/api/prs/:id/diff`: every changed file with its patch, at the PR's current head. */
   async getPrDiff(prId: string): Promise<GithubPrDiff> {
     const { projectId, number } = this.parsePrId(prId);
-    const repo = this.githubRepo(projectId);
-    const info = await readPrInfo(this.client, repo, number);
+    const { repo, adapter } = this.adapterForProject(projectId);
+    const info = await adapter.getPrInfo(repo, number);
     const files = await this.prFiles.get(repo, number, info);
-    return { headSha: info.headSha, changedFiles: info.changedFiles, files };
+    return { headSha: info.headSha, changedFiles: info.changedFiles || files.length, files };
   }
 
   /** Merge a PR (squash by default); the merge follow-up runs from the `pr.merged` event. */
   async mergePr(prId: string, req: MergePrRequest): Promise<MergePrResponse> {
     const { projectId, number } = this.parsePrId(prId);
-    const repo = this.githubRepo(projectId);
-    const res = await this.client.run((octokit) =>
-      octokit.rest.pulls.merge({
-        owner: repo.owner,
-        repo: repo.repo,
-        pull_number: number,
-        merge_method: req.method,
-        ...(req.sha ? { sha: req.sha } : {}),
-        ...(req.commitTitle ? { commit_title: req.commitTitle } : {}),
-        ...(req.commitMessage ? { commit_message: req.commitMessage } : {}),
-      }),
+    const { repo, adapter } = this.adapterForProject(projectId);
+    const res = await adapter.mergePr(repo, number, req);
+    await refreshPr(this.prDeps(adapter), projectId, repo, number).catch((error: unknown) =>
+      this.deps.log?.(`forge: refresh after merge: ${errorMessage(error)}`),
     );
-    await refreshPr(this.prDeps(), projectId, repo, number).catch((error: unknown) =>
-      this.deps.log?.(`github: refresh after merge: ${errorMessage(error)}`),
-    );
-    return { merged: res.data.merged, sha: res.data.sha ?? null };
+    return res;
   }
 
   // ------------------------------------------------------------ agent tools
@@ -359,8 +417,8 @@ export class GithubService {
         "read_only",
       );
     }
-    const repo = this.githubRepo(session.projectId);
-    const result = await createPullRequest(this.prDeps(), session, repo, input);
+    const { repo, adapter } = this.adapterForProject(session.projectId ?? "");
+    const result = await createPullRequest(this.prDeps(adapter), session, repo, input);
     if (session.projectId) this.sync.soon(session.projectId);
     return result;
   }
@@ -368,11 +426,12 @@ export class GithubService {
   /** `attach_evidence`: files to the evidence branch plus a comment on the PR or issue. */
   attachEvidence(sessionId: string, input: AttachEvidenceInput): Promise<AttachEvidenceResult> {
     const session = this.deps.repo.get(sessionId);
+    const { repo, adapter } = this.adapterForProject(session.projectId ?? "");
     return attachEvidence(
-      this.client,
+      adapter,
       this.deps.artifacts,
       session,
-      this.githubRepo(session.projectId),
+      repo,
       input,
       this.deps.home,
       remoteWorkspaceFs(this.deps, session),
@@ -386,15 +445,9 @@ export class GithubService {
       session.projectId && session.pr
         ? (this.data.pr(session.projectId, session.pr.number) ?? null)
         : null;
-    const local = !session.projectId || this.repoOrNull(session.projectId) === null;
-    const connection: GithubConnection = local
-      ? {
-          connected: false,
-          source: null,
-          login: null,
-          message: "Local-only project: GitHub features are off",
-        }
-      : await this.connection();
+    const connection = session.projectId
+      ? await this.connectionForProject(session.projectId)
+      : localConnection();
     return { connection, issue: session.issue, pr };
   }
 
@@ -406,9 +459,10 @@ export class GithubService {
     limit: number,
   ): Promise<GithubIssuesResponse> {
     const project = this.deps.projects.get(projectId);
-    if (project.kind !== "github") return { connection: localConnection(), sync: null, issues: [] };
+    const repo = projectForge(project);
+    if (!repo) return { connection: localConnection(), sync: null, issues: [] };
     return {
-      connection: await this.connection(),
+      connection: toGithubConnection(await this.forges.adapterForRepo(repo).connection()),
       sync: this.sync.status(projectId),
       issues: this.data.issues(projectId, state, limit),
     };
@@ -420,9 +474,10 @@ export class GithubService {
     limit: number,
   ): Promise<GithubPrsResponse> {
     const project = this.deps.projects.get(projectId);
-    if (project.kind !== "github") return { connection: localConnection(), sync: null, prs: [] };
+    const repo = projectForge(project);
+    if (!repo) return { connection: localConnection(), sync: null, prs: [] };
     return {
-      connection: await this.connection(),
+      connection: toGithubConnection(await this.forges.adapterForRepo(repo).connection()),
       sync: this.sync.status(projectId),
       prs: this.data.prs(projectId, state, limit),
     };
@@ -436,20 +491,21 @@ export class GithubService {
 
   // ------------------------------------------------------------ helpers
 
-  /** The GitHub coordinates of a project, or a 409 for local-only projects. */
-  githubRepo(projectId: string | null): GitHubRepo {
+  /** The forge coordinates of a project (GitHub or Gitea), or a 409 for local-only projects. */
+  githubRepo(projectId: string | null): ForgeRepo {
     if (!projectId) throw conflict("This session has no project", "no_project");
     const project: Project = this.deps.projects.get(projectId);
-    if (project.kind !== "github") {
+    const repo = projectForge(project);
+    if (!repo) {
       throw conflict(
-        `${project.name} is a local-only project; GitHub features are off`,
+        `${project.name} is a local-only project; repository provider features are off`,
         "not_a_github_project",
       );
     }
-    return project.github;
+    return repo;
   }
 
-  private repoOrNull(projectId: string): GitHubRepo | null {
+  private repoOrNull(projectId: string): ForgeRepo | null {
     try {
       return this.githubRepo(projectId);
     } catch {
@@ -467,14 +523,27 @@ export class GithubService {
     return parsed;
   }
 
-  private issueDeps() {
-    return { client: this.client, store: this.data, events: this.deps.store };
+  private issueDeps(adapter: ForgeAdapter) {
+    return { adapter, store: this.data, events: this.deps.store, log: this.deps.log };
   }
 
-  private prDeps() {
+  private prDeps(adapter: ForgeAdapter) {
     const { runner, runners, repo, git } = this.deps;
-    return { ...this.issueDeps(), runner, runners, repo, git };
+    return { ...this.issueDeps(adapter), runner, runners, repo, git };
   }
+}
+
+function toGithubConnection(conn: ForgeConnection): GithubConnection {
+  return {
+    connected: conn.connected,
+    source: conn.source,
+    login: conn.login,
+    message: conn.message,
+    providerId: conn.providerId,
+    providerType: conn.providerType,
+    providerName: conn.providerName,
+    baseUrl: conn.baseUrl,
+  };
 }
 
 function localConnection(): GithubConnection {
@@ -482,6 +551,6 @@ function localConnection(): GithubConnection {
     connected: false,
     source: null,
     login: null,
-    message: "Local-only project: GitHub features are off",
+    message: "Local-only project: repository provider features are off",
   };
 }

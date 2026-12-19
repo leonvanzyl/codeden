@@ -22,7 +22,10 @@ export function assertCanEnter(
   opts: { limitsSent: boolean; wasFactory: boolean; limits: FactoryLimits },
 ): void {
   if (!ctx.github.isGithubProject(project.id)) {
-    throw conflict("The software and dark factory need a GitHub project", "not_a_github_project");
+    throw conflict(
+      "The software and dark factory need a connected repository provider (GitHub or Gitea)",
+      "not_a_github_project",
+    );
   }
   if (!readVision(project).exists) {
     throw conflict(

@@ -1,4 +1,4 @@
-import { isFactoryMode } from "@codeden/contracts";
+import { forgeDisplayName, isFactoryMode, projectForge } from "@codeden/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -20,6 +20,7 @@ import { ProjectGithub } from "@/components/github/project-github";
 import { ArchivedSessionsList, SessionsList } from "@/components/project/lists";
 import { NowNext } from "@/components/project/now-next";
 import { ProjectExecution } from "@/components/project/project-execution";
+import { ProjectRepoProvider } from "@/components/project/project-repo-provider";
 import { ProjectSettings } from "@/components/project/project-settings";
 import { ProjectTile } from "@/components/shell/sidebar/project-group";
 import { Button } from "@/components/ui/button";
@@ -61,6 +62,13 @@ export function ProjectPage({
   }, [showArchived]);
   const project = data?.projects.find((p) => p.id === projectId);
   if (!data || !project) return null;
+  const forge = projectForge(project);
+  const configuredProvider = forge
+    ? data.settings.repoProviders.find((p) => p.id === forge.providerId)
+    : undefined;
+  const forgeLabel = forge
+    ? forgeDisplayName(forge.providerType, configuredProvider?.name)
+    : "Issues & PRs";
   const counts = sessionCounts(data, projectId);
   const active = activeSessions(data.sessions, projectId);
   const factory = isFactoryMode(project.autonomyMode);
@@ -79,15 +87,20 @@ export function ProjectPage({
         title={project.name}
         meta={
           <span className="flex items-center gap-2">
-            {project.kind === "github" ? (
+            {forge ? (
               <span className="flex items-center gap-1" data-testid="project-github-repo">
-                <GitBranch className="size-3" /> {project.github.owner}/{project.github.repo}
+                <GitBranch className="size-3" /> {forge.owner}/{forge.repo}
+                {forge.providerType === "gitea" && (
+                  <span className="rounded bg-muted px-1 py-px text-3xs text-muted-foreground">
+                    {forgeLabel}
+                  </span>
+                )}
                 {project.remoteWarning && (
                   <button
                     type="button"
                     onClick={() => go({ tab: "github" })}
-                    title="The folder no longer has this GitHub remote on origin"
-                    aria-label="GitHub remote missing"
+                    title={`The folder no longer has this ${forgeLabel} remote on origin`}
+                    aria-label={`${forgeLabel} remote missing`}
                     className="text-status-waiting"
                   >
                     <AlertTriangle className="size-3" />
@@ -153,7 +166,7 @@ export function ProjectPage({
               tab === t && "border-primary text-foreground",
             )}
           >
-            {TAB_LABELS[t]}
+            {t === "github" ? forgeLabel : TAB_LABELS[t]}
           </button>
         ))}
       </div>
@@ -165,6 +178,7 @@ export function ProjectPage({
           ) : tab === "settings" ? (
             <div className="max-w-3xl">
               <ProjectSettings project={project} />
+              <ProjectRepoProvider project={project} />
               <ProjectExecution project={project} />
             </div>
           ) : (

@@ -1,17 +1,16 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, relative, resolve } from "node:path";
-import type { GitHubRepo, Session } from "@codeden/contracts";
+import type { ForgeRepo, Session } from "@codeden/contracts";
 import { type ArtifactService, MAX_ATTACHMENT_BYTES } from "../artifacts";
 import { badRequest, forbidden, notFound } from "../errors";
 import { realPathOf } from "../files/path-guard";
+import type { ForgeAdapter } from "../forge/types";
 import { assertNotSecret } from "../secret-files";
 import { sessionWorkdir } from "../sessions/workdir";
 import { readOutgoingFile } from "../workspace-fs/outgoing";
 import type { WorkspaceFs } from "../workspace-fs/workspace-fs";
-import type { GithubClient } from "./client";
-import { commitEvidence, type EvidenceFile, evidenceComment, evidenceFileNames } from "./evidence";
-import { commentOnIssue } from "./issues";
+import { type EvidenceFile, evidenceComment, evidenceFileNames } from "./evidence";
 
 /** One evidence file: a path in the session's worktree, or an artifact (e.g. a screenshot). */
 export interface EvidenceSource {
@@ -141,10 +140,10 @@ function readLocalEvidence(
  * and post one comment that embeds them (images inline) with the summary and test output.
  */
 export async function attachEvidence(
-  client: GithubClient,
+  adapter: ForgeAdapter,
   artifacts: ArtifactService,
   session: Session,
-  repo: GitHubRepo,
+  repo: ForgeRepo,
   input: AttachEvidenceInput,
   home?: string,
   remote?: WorkspaceFs,
@@ -166,8 +165,7 @@ export async function attachEvidence(
   const folder = `${target.kind}-${target.number}/${session.id}`;
   const published =
     files.length > 0
-      ? await commitEvidence(
-          client,
+      ? await adapter.commitEvidence(
           repo,
           folder,
           files,
@@ -182,7 +180,7 @@ export async function attachEvidence(
       ? `CodeDen session ${session.title} (\`${session.id}\`)`
       : `CodeDen session \`${session.id}\``,
   });
-  const comment = await commentOnIssue({ client }, repo, target.number, body);
+  const comment = await adapter.commentOnIssue(repo, target.number, body);
   return {
     target,
     commentUrl: comment.url,

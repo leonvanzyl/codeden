@@ -36,7 +36,14 @@ function updateProject(patch: Partial<Project>): void {
 describe("github auth", () => {
   it("reads the token from gh, reports the login and never exposes the token", async () => {
     const connection = await env.service.connection();
-    expect(connection).toEqual({ connected: true, source: "gh", login: "octo", message: null });
+    expect(connection).toMatchObject({
+      connected: true,
+      source: "gh",
+      login: "octo",
+      message: null,
+      providerId: "github",
+      providerType: "github",
+    });
     expect(JSON.stringify(connection)).not.toContain("tok-1");
   });
 

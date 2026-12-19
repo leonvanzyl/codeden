@@ -6,8 +6,10 @@ import { PR_BATCH_SIZE } from "../github/graphql";
  * A real rollup, unreadable field, missing commit or error keeps the full
  * check-run and status inspection, including the normal regression rules. */
 export async function emptyRollups(github: GithubService, projectId: string, shas: string[]) {
-  const { owner, repo } = github.githubRepo(projectId);
+  const forgeRepo = github.githubRepo(projectId);
   const empty = new Set<string>();
+  if (forgeRepo.providerType !== "github") return empty;
+  const { owner, repo } = forgeRepo;
   for (let start = 0; start < shas.length; start += PR_BATCH_SIZE) {
     const batch = shas.slice(start, start + PR_BATCH_SIZE);
     const variables: Record<string, string> = { owner, repo };

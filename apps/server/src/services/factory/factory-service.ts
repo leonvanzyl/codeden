@@ -368,7 +368,7 @@ export class FactoryService {
   async putVision(projectId: string, contents: string): Promise<VisionResponse> {
     const project = this.deps.projects.get(projectId);
     const saved = writeVision(project, contents);
-    if (project.kind !== "github" || !this.ctx.github.isGithubProject(projectId)) return saved;
+    if (!this.ctx.github.isGithubProject(projectId)) return saved;
     try {
       const path = saved.path.replaceAll("\\", "/").replace(/^\.\//, "");
       const pr = await this.ctx.github.shareVision(projectId, path, saved.contents);

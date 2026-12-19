@@ -39,12 +39,12 @@ export const DEFAULT_VISION_PATH = ".codeden/VISION.md";
  */
 export const ROOT_VISION_FILE = "VISION.md";
 
-/** A GitHub login as typed by a person: trimmed, without a leading `@`. */
+/** A forge login (GitHub or Gitea) as typed by a person: trimmed, without a leading `@`. */
 const GithubLogin = z
   .string()
   .trim()
   .transform((s) => s.replace(/^@/, ""))
-  .pipe(z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/, "Not a GitHub login"));
+  .pipe(z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,38})(?:\[bot\])?$/, "Not a valid login"));
 
 /**
  * How the merge queue (§10.1) handles a queued PR that is behind the default branch:
