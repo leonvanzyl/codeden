@@ -1,6 +1,9 @@
 import type {
   ChecksState,
   CreateGithubIssueRequest,
+  ForgeCiArtifact,
+  ForgeCiJob,
+  ForgeCiRun,
   ForgeConnection,
   ForgeProviderConfig,
   ForgeRepo,
@@ -147,6 +150,25 @@ export interface ForgeAdapter {
     merge: { sha: string; prNumber: number; title: string },
   ): Promise<GitHubPrRef | null>;
   revertMatches(repo: ForgeRepo, revert: { headSha: string; mergeSha: string }): Promise<boolean>;
+
+  // ---- CI Actions (runs, jobs/steps, logs, artifacts, reruns) ----
+  listCiRuns(
+    repo: ForgeRepo,
+    opts?: { branch?: string; headSha?: string; status?: string; limit?: number },
+  ): Promise<ForgeCiRun[]>;
+  listCiJobs(repo: ForgeRepo, runId: number): Promise<ForgeCiJob[]>;
+  getCiJobLogs(repo: ForgeRepo, jobId: number, opts?: { maxBytes?: number }): Promise<string>;
+  listCiArtifacts(repo: ForgeRepo, runId: number): Promise<ForgeCiArtifact[]>;
+  downloadCiArtifact(
+    repo: ForgeRepo,
+    artifactId: number,
+    opts?: { maxBytes?: number },
+  ): Promise<Buffer>;
+  rerunCi(
+    repo: ForgeRepo,
+    runId: number,
+    opts?: { jobId?: number; failedOnly?: boolean },
+  ): Promise<void>;
 }
 
 /** The `## Test results` section of an automatic revert PR: its own CI run is the evidence. */

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   CreateForgeProviderRequest,
+  ForgeCiArtifact,
+  ForgeCiJob,
+  ForgeCiRun,
   ForgeProviderConfig,
   ForgeRepo,
   forgeCloneUrl,
@@ -179,6 +182,58 @@ describe("forge contracts", () => {
     // Origin comparison is case-insensitive, while mount pathnames are case-sensitive.
     expect(sameForgeBaseUrl("HTTPS://GIT.LOCAL/gitea/", "https://git.local/gitea")).toBe(true);
     expect(sameForgeBaseUrl("https://git.local/TeamA", "https://git.local/teama")).toBe(false);
+  });
+
+  it("round-trips CI run, job/step, and artifact schemas", () => {
+    const run = ForgeCiRun.parse({
+      id: 42,
+      runNumber: 7,
+      attempt: 1,
+      name: "CI",
+      path: ".gitea/workflows/ci.yml",
+      event: "pull_request",
+      headBranch: "feat/x",
+      headSha: "abc1234",
+      status: "completed",
+      conclusion: "failure",
+      url: "https://git.local/alice/widgets/actions/runs/42",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      startedAt: "2026-12-20T00:00:05.000Z",
+      completedAt: "2026-12-20T00:02:00.000Z",
+      updatedAt: "2026-12-20T00:02:00.000Z",
+    });
+    expect(run.id).toBe(42);
+    const job = ForgeCiJob.parse({
+      id: 101,
+      runId: 42,
+      name: "test",
+      status: "completed",
+      conclusion: "failure",
+      url: "https://git.local/alice/widgets/actions/runs/42/jobs/101",
+      runnerName: "remote-coding",
+      startedAt: "2026-12-20T00:00:05.000Z",
+      completedAt: "2026-12-20T00:02:00.000Z",
+      steps: [
+        {
+          number: 1,
+          name: "Checkout",
+          status: "completed",
+          conclusion: "success",
+          startedAt: "2026-12-20T00:00:05.000Z",
+          completedAt: "2026-12-20T00:00:10.000Z",
+        },
+      ],
+    });
+    expect(job.steps[0]?.name).toBe("Checkout");
+    const artifact = ForgeCiArtifact.parse({
+      id: 9,
+      name: "test-report",
+      sizeBytes: 2048,
+      expired: false,
+      createdAt: "2026-12-20T00:02:00.000Z",
+      expiresAt: null,
+    });
+    expect(artifact.name).toBe("test-report");
   });
 
   it("validates secret keys, provider requests, selections, and HTTP git credentials", () => {

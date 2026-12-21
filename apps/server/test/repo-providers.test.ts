@@ -12,7 +12,15 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import { openDatabase } from "../src/db/client";
 import { EventStore } from "../src/events/store";
+import {
+  downloadCiArtifactTool,
+  getCiLogsTool,
+  getCiRunTool,
+  listCiRunsTool,
+  rerunCiRunTool,
+} from "../src/mcp/tools/github/ci-tools";
 import { ArtifactService } from "../src/services/artifacts";
+import type { AppServices } from "../src/services/container";
 import { runTool } from "../src/services/exec";
 import { GithubFactoryPort } from "../src/services/factory/github-port";
 import { GithubForgeAdapter } from "../src/services/forge/github-adapter";
@@ -1073,5 +1081,193 @@ describe("repo providers, project selection, git broker, and local Gitea image p
     expect(fileReads).toBe(2);
     expect(devFiles[0]?.path).toBe("https://corp.internal/Dev/file.ts");
     expect(lowerFiles[0]?.path).toBe("https://corp.internal/dev/file.ts");
+  });
+
+  it("exposes CI runs, job steps, logs, artifact downloads, and reruns via MCP tools on Gitea", async () => {
+    const home = mkTemp("codeden-gitea-ci-mcp-");
+    const database = openDatabase(join(home, "codeden.db"));
+    const db = database.db;
+    cleanups.push(() => database.close());
+    const store = new EventStore(db);
+    const settings = new SettingsStore(join(home, "settings.json"));
+    const secrets = new MemorySecretStore();
+    const sessionRepo = new SessionRepo(db, store);
+    const artifacts = new ArtifactService(db, store, join(home, "artifacts"));
+    const inbox = new InboxService(db, store, () => async () => {});
+    const projects = new ProjectService({
+      db,
+      store,
+      exec: runTool,
+      projectsDir: join(home, "projects"),
+      providers: () => settings.get().repoProviders,
+    });
+
+    const rerunCalls: string[] = [];
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const u = new URL(url);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (u.pathname === "/api/v1/user") return Response.json({ login: "alice" });
+      if (u.pathname === "/api/v1/repos/alice/widgets/actions/runs") {
+        return Response.json({
+          total_count: 1,
+          workflow_runs: [
+            {
+              id: 77,
+              run_number: 12,
+              display_title: "CI",
+              status: "completed",
+              conclusion: "failure",
+              head_branch: "main",
+              head_sha: "abc1234",
+              event: "push",
+              html_url: "http://localhost:3000/alice/widgets/actions/runs/77",
+              created_at: "2026-04-12T10:00:00Z",
+              updated_at: "2026-04-12T10:01:00Z",
+            },
+          ],
+        });
+      }
+      if (u.pathname === "/api/v1/repos/alice/widgets/actions/runs/77/jobs") {
+        return Response.json({
+          total_count: 2,
+          jobs: [
+            {
+              id: 701,
+              run_id: 77,
+              name: "lint",
+              status: "completed",
+              conclusion: "success",
+              steps: [{ number: 1, name: "Lint", status: "completed", conclusion: "success" }],
+            },
+            {
+              id: 702,
+              run_id: 77,
+              name: "test",
+              status: "completed",
+              conclusion: "failure",
+              runner_name: "local-lxc",
+              steps: [
+                { number: 1, name: "Checkout", status: "completed", conclusion: "success" },
+                { number: 2, name: "Unit tests", status: "completed", conclusion: "failure" },
+              ],
+            },
+          ],
+        });
+      }
+      if (u.pathname === "/api/v1/repos/alice/widgets/actions/runs/77/artifacts") {
+        return Response.json({
+          total_count: 1,
+          artifacts: [
+            {
+              id: 901,
+              name: "test-report",
+              size_in_bytes: 4,
+              expired: false,
+            },
+          ],
+        });
+      }
+      if (u.pathname === "/api/v1/repos/alice/widgets/actions/jobs/702/logs") {
+        return new Response("step 1 ok\nFAIL expected 1 to be 2\ndone\n", { status: 200 });
+      }
+      if (u.pathname === "/api/v1/repos/alice/widgets/actions/artifacts/901/zip") {
+        return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+          status: 200,
+          headers: { "content-type": "application/zip" },
+        });
+      }
+      if (
+        method === "POST" &&
+        u.pathname.startsWith("/api/v1/repos/alice/widgets/actions/runs/77/")
+      ) {
+        rerunCalls.push(u.pathname);
+        return new Response(null, { status: 204 });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const dummyRunner = {
+      send: async () => {
+        throw new Error("not used");
+      },
+    } as unknown as RunnerPort;
+
+    const github = new GithubService({
+      db,
+      store,
+      projects,
+      repo: sessionRepo,
+      artifacts,
+      inbox,
+      runner: dummyRunner,
+      exec: runTool,
+      secrets,
+      getSettings: () => settings.get(),
+      patchSettings: (patch) => settings.update(patch),
+      fetch: fakeFetch,
+    });
+
+    await github.forges.create({
+      id: "local-gitea",
+      name: "Local Gitea",
+      type: "gitea",
+      baseUrl: "http://localhost:3000",
+      token: "tok-ci",
+    });
+    const repoDir = initGitRepo("http://localhost:3000/alice/widgets.git");
+    const { project } = await projects.create({ source: { type: "local", path: repoDir } });
+
+    const services = { github, projects, sessionRepo, artifacts } as unknown as AppServices;
+    const ctx = {
+      services,
+      projectId: project.id,
+      sessionId: null,
+      role: "agent" as const,
+      caller: "mcp" as const,
+      signal: new AbortController().signal,
+    };
+
+    const listed = (await listCiRunsTool.handler({ limit: 5 }, ctx)) as {
+      count: number;
+      runs: Array<{ id: number; conclusion: string | null }>;
+    };
+    expect(listed.count).toBe(1);
+    expect(listed.runs[0]?.id).toBe(77);
+
+    const inspected = (await getCiRunTool.handler({ runId: 77 }, ctx)) as {
+      jobs: Array<{ id: number; steps: Array<{ name: string; conclusion: string | null }> }>;
+      artifacts: Array<{ id: number; name: string }>;
+    };
+    expect(inspected.jobs[1]?.steps[1]).toMatchObject({
+      name: "Unit tests",
+      conclusion: "failure",
+    });
+    expect(inspected.artifacts[0]).toMatchObject({ id: 901, name: "test-report" });
+
+    // Omitting jobId auto-picks the failing job (#702) and supports query filtering.
+    const logs = (await getCiLogsTool.handler({ runId: 77, query: "FAIL" }, ctx)) as {
+      jobId: number;
+      logs: string;
+    };
+    expect(logs.jobId).toBe(702);
+    expect(logs.logs).toContain("FAIL expected 1 to be 2");
+
+    // Downloading an artifact saves it inside CodeDen's managed artifacts directory.
+    const downloaded = (await downloadCiArtifactTool.handler(
+      { artifactId: 901, name: "test-report" },
+      ctx,
+    )) as { path: string; sizeBytes: number };
+    expect(downloaded.sizeBytes).toBe(4);
+    expect(downloaded.path.startsWith(artifacts.rootDir)).toBe(true);
+    expect(readFileSync(downloaded.path)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+
+    // Rerun individual job & rerun failed jobs both hit the expected Gitea endpoints.
+    await rerunCiRunTool.handler({ runId: 77, jobId: 702 }, ctx);
+    await rerunCiRunTool.handler({ runId: 77 }, ctx);
+    expect(rerunCalls).toEqual([
+      "/api/v1/repos/alice/widgets/actions/runs/77/jobs/702/rerun",
+      "/api/v1/repos/alice/widgets/actions/runs/77/rerun-failed-jobs",
+    ]);
   });
 });

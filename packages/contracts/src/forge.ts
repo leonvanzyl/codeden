@@ -297,3 +297,60 @@ export function forgeCredentialScope(baseUrl: string): string | null {
     return null;
   }
 }
+
+/** One step inside a CI workflow job (GitHub Actions or Gitea Actions). */
+export const ForgeCiStep = z.object({
+  number: z.int().nonnegative(),
+  name: z.string(),
+  status: z.string(),
+  conclusion: z.string().nullable(),
+  startedAt: z.string().nullable(),
+  completedAt: z.string().nullable(),
+});
+export type ForgeCiStep = z.infer<typeof ForgeCiStep>;
+
+/** One job inside a CI workflow run, including its ordered step statuses. */
+export const ForgeCiJob = z.object({
+  id: z.int().positive(),
+  runId: z.int().positive(),
+  name: z.string(),
+  status: z.string(),
+  conclusion: z.string().nullable(),
+  url: z.string().nullable(),
+  runnerName: z.string().nullable(),
+  startedAt: z.string().nullable(),
+  completedAt: z.string().nullable(),
+  steps: z.array(ForgeCiStep).default([]),
+});
+export type ForgeCiJob = z.infer<typeof ForgeCiJob>;
+
+/** One CI workflow run (GitHub Actions or Gitea Actions). */
+export const ForgeCiRun = z.object({
+  id: z.int().positive(),
+  runNumber: z.int().nonnegative().nullable(),
+  attempt: z.int().positive().nullable(),
+  name: z.string(),
+  path: z.string().nullable(),
+  event: z.string().nullable(),
+  headBranch: z.string().nullable(),
+  headSha: z.string().nullable(),
+  status: z.string(),
+  conclusion: z.string().nullable(),
+  url: z.string().nullable(),
+  createdAt: z.string().nullable(),
+  startedAt: z.string().nullable(),
+  completedAt: z.string().nullable(),
+  updatedAt: z.string().nullable(),
+});
+export type ForgeCiRun = z.infer<typeof ForgeCiRun>;
+
+/** One artifact produced by a CI workflow run. */
+export const ForgeCiArtifact = z.object({
+  id: z.int().positive(),
+  name: z.string(),
+  sizeBytes: z.int().nonnegative(),
+  expired: z.boolean(),
+  createdAt: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+});
+export type ForgeCiArtifact = z.infer<typeof ForgeCiArtifact>;

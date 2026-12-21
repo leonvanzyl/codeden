@@ -90,6 +90,161 @@ export class GiteaClient {
     ).data;
   }
 
+  /**
+   * Download raw bytes (e.g. CI job logs or artifact zip) with a hard byte limit and safe redirect
+   * handling: `Authorization` is stripped if a redirect leaves this provider's exact origin+subpath.
+   */
+  async download(
+    path: string,
+    opts: {
+      maxBytes: number;
+      tail?: boolean;
+      accept?: string;
+      query?: GiteaRequestOptions["query"];
+    },
+  ): Promise<Buffer> {
+    const token = await this.deps.auth.token();
+    if (!token) {
+      throw new GithubNotConnectedError(
+        this.deps.auth.lastReason() ?? `${this.deps.config.name} is not connected`,
+      );
+    }
+    const base = new URL(this.deps.config.baseUrl);
+    const basePath = base.pathname.replace(/\/+$/, "");
+    const withinProvider = (u: URL): boolean =>
+      u.origin.toLowerCase() === base.origin.toLowerCase() &&
+      (!basePath || u.pathname === basePath || u.pathname.startsWith(`${basePath}/`));
+
+    const runDownload = async (tok: string): Promise<Response> => {
+      let current = new URL(this.buildUrl(path, opts.query));
+      for (let redirects = 0; ; redirects++) {
+        const headers: Record<string, string> = {
+          Accept: opts.accept ?? "*/*",
+          "User-Agent": `codeden/${CODEDEN_VERSION}`,
+        };
+        if (withinProvider(current)) headers.Authorization = `token ${tok}`;
+        let res: Response;
+        try {
+          res = await this.fetchImpl(current, {
+            method: "GET",
+            headers,
+            redirect: "manual",
+            signal: AbortSignal.timeout(this.timeoutMs),
+          });
+        } catch (error) {
+          throw new ServiceError(
+            502,
+            "github_error",
+            `${this.deps.config.name} download failed: ${errorMessage(error)}`,
+          );
+        }
+        const location = res.headers.get("location");
+        if (res.status >= 300 && res.status < 400 && location) {
+          await res.body?.cancel();
+          if (redirects >= 5) {
+            throw new ServiceError(
+              502,
+              "github_error",
+              `${this.deps.config.name}: too many redirects`,
+            );
+          }
+          const next = new URL(location, current);
+          if (
+            (next.protocol !== "http:" && next.protocol !== "https:") ||
+            next.username ||
+            next.password
+          ) {
+            throw new ServiceError(403, "address_blocked", "Unsafe download redirect blocked");
+          }
+          current = next;
+          continue;
+        }
+        return res;
+      }
+    };
+
+    let res = await runDownload(token.value);
+    if (res.status === 401) {
+      await res.body?.cancel();
+      this.deps.auth.invalidate(token);
+      const fresh = await this.deps.auth.token();
+      if (!fresh || fresh.value === token.value) {
+        throw new GithubNotConnectedError(
+          `${this.deps.config.name} rejected the token. Update it in Settings → Repo Providers.`,
+        );
+      }
+      res = await runDownload(fresh.value);
+      if (res.status === 401) {
+        await res.body?.cancel();
+        this.deps.auth.invalidate(fresh);
+        throw new GithubNotConnectedError(
+          `${this.deps.config.name} rejected the token. Update it in Settings → Repo Providers.`,
+        );
+      }
+    }
+
+    if (!res.ok) {
+      const raw = await res.text().catch(() => "");
+      let data: unknown = raw;
+      try {
+        data = raw ? JSON.parse(raw) : null;
+      } catch {}
+      throw toGiteaError(this.deps.config.name, res.status, data, res.headers);
+    }
+
+    const declared = Number(res.headers.get("content-length") ?? 0);
+    if (!opts.tail && Number.isFinite(declared) && declared > opts.maxBytes) {
+      await res.body?.cancel();
+      throw new ServiceError(
+        413,
+        "too_large",
+        `${this.deps.config.name}: download exceeds ${opts.maxBytes} byte limit`,
+      );
+    }
+
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    let totalStreamed = 0;
+    const maxStreamBytes = opts.tail
+      ? Math.max(opts.maxBytes * 10, 20 * 1024 * 1024)
+      : opts.maxBytes;
+    try {
+      for await (const chunk of res.body ?? []) {
+        totalStreamed += chunk.length;
+        if (!opts.tail && totalStreamed > opts.maxBytes) {
+          await res.body?.cancel();
+          throw new ServiceError(
+            413,
+            "too_large",
+            `${this.deps.config.name}: download exceeds ${opts.maxBytes} byte limit`,
+          );
+        }
+        chunks.push(chunk);
+        size += chunk.length;
+        if (opts.tail) {
+          while (chunks.length > 1 && size - (chunks[0]?.length ?? 0) >= opts.maxBytes) {
+            size -= chunks.shift()?.length ?? 0;
+          }
+          if (totalStreamed >= maxStreamBytes) {
+            await res.body?.cancel();
+            break;
+          }
+        }
+      }
+    } catch (error) {
+      if (error instanceof ServiceError) throw error;
+      throw new ServiceError(
+        502,
+        "github_error",
+        `${this.deps.config.name} download interrupted: ${errorMessage(error)}`,
+      );
+    }
+    const merged = Buffer.concat(chunks);
+    return opts.tail && merged.byteLength > opts.maxBytes
+      ? merged.subarray(merged.byteLength - opts.maxBytes)
+      : merged;
+  }
+
   /** Paginate a Gitea list endpoint (`page=1..maxPages`, `limit=50`). */
   async paginate<T>(
     path: string,

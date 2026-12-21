@@ -2,6 +2,9 @@ import {
   type CreateGithubIssueRequest,
   DEFAULT_GITHUB_PROVIDER_ID,
   defaultSettings,
+  type ForgeCiArtifact,
+  type ForgeCiJob,
+  type ForgeCiRun,
   type ForgeConnection,
   type ForgeProviderConfig,
   type ForgeRepo,
@@ -511,6 +514,54 @@ export class GithubService {
     } catch {
       return null;
     }
+  }
+
+  /** List CI workflow runs for a project's repository (GitHub Actions or Gitea Actions). */
+  listCiRuns(
+    projectId: string,
+    opts?: { branch?: string; headSha?: string; status?: string; limit?: number },
+  ): Promise<ForgeCiRun[]> {
+    const { repo, adapter } = this.adapterForProject(projectId);
+    return adapter.listCiRuns(repo, opts);
+  }
+
+  /** List jobs (with individual step details) for one CI workflow run. */
+  listCiJobs(projectId: string, runId: number): Promise<ForgeCiJob[]> {
+    const { repo, adapter } = this.adapterForProject(projectId);
+    return adapter.listCiJobs(repo, runId);
+  }
+
+  /** Fetch plain-text execution logs for one CI job. */
+  getCiJobLogs(projectId: string, jobId: number, opts?: { maxBytes?: number }): Promise<string> {
+    const { repo, adapter } = this.adapterForProject(projectId);
+    return adapter.getCiJobLogs(repo, jobId, opts);
+  }
+
+  /** List workflow artifacts produced by a CI run. */
+  listCiArtifacts(projectId: string, runId: number): Promise<ForgeCiArtifact[]> {
+    const { repo, adapter } = this.adapterForProject(projectId);
+    return adapter.listCiArtifacts(repo, runId);
+  }
+
+  /** Download one CI artifact zip (bounded by `maxBytes`). */
+  downloadCiArtifact(
+    projectId: string,
+    artifactId: number,
+    opts?: { maxBytes?: number },
+  ): Promise<Buffer> {
+    const { repo, adapter } = this.adapterForProject(projectId);
+    return adapter.downloadCiArtifact(repo, artifactId, opts);
+  }
+
+  /** Rerun failed jobs, a specific job, or the entire CI workflow run. */
+  async rerunCi(
+    projectId: string,
+    runId: number,
+    opts?: { jobId?: number; failedOnly?: boolean },
+  ): Promise<void> {
+    const { repo, adapter } = this.adapterForProject(projectId);
+    await adapter.rerunCi(repo, runId, opts);
+    this.sync.soon(projectId);
   }
 
   private parsePrId(prId: string): { projectId: string; number: number } {

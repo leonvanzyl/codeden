@@ -1047,4 +1047,164 @@ describe("GiteaForgeAdapter full parity", () => {
     expect(fetched?.pr.sessionId).toBeNull();
     expect(fetched?.pr.checks.state).toBe("none");
   });
+
+  it("supports Gitea Actions runs, job step details, job logs, artifact downloads (stripping auth on redirect), and reruns", async () => {
+    const secrets = new MemorySecretStore();
+    await secrets.set("forge.local-gitea.token", "tok-ci-secret");
+    const rerunCalls: string[] = [];
+    const artifactRedirectHeaders: Array<{ url: string; auth: string | null }> = [];
+    const fakeZip = Buffer.from("PK\x03\x04fake-zip-bytes");
+
+    const ciFetch: typeof fetch = async (input, init) => {
+      const url = new URL(
+        typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+      );
+      const method = (init?.method ?? "GET").toUpperCase();
+      const auth = new Headers(init?.headers).get("authorization");
+
+      // External blob storage redirect target (must NOT receive Gitea Authorization header).
+      if (url.origin === "https://blobs.example.test") {
+        artifactRedirectHeaders.push({ url: url.href, auth });
+        return new Response(fakeZip, {
+          status: 200,
+          headers: { "content-type": "application/zip" },
+        });
+      }
+
+      const path = url.pathname.replace(/^\/api\/v1/, "");
+      if (method === "GET" && path === "/repos/alice/widgets/actions/runs") {
+        expect(url.searchParams.get("head_sha")).toBe("head111");
+        return jsonRes({
+          total_count: 1,
+          workflow_runs: [
+            {
+              id: 55,
+              run_number: 12,
+              run_attempt: 1,
+              display_title: "CI",
+              path: ".gitea/workflows/ci.yml",
+              event: "pull_request",
+              head_branch: "feat/x",
+              head_sha: "head111",
+              status: "completed",
+              conclusion: "failure",
+              html_url: "http://localhost:3000/alice/widgets/actions/runs/55",
+              created_at: "2026-12-20T01:00:00-08:00",
+              started_at: "2026-12-20T01:00:05-08:00",
+              completed_at: "2026-12-20T01:02:00-08:00",
+              updated_at: "2026-12-20T01:02:00-08:00",
+            },
+          ],
+        });
+      }
+      if (method === "GET" && path === "/repos/alice/widgets/actions/runs/55/jobs") {
+        return jsonRes({
+          total_count: 1,
+          jobs: [
+            {
+              id: 901,
+              run_id: 55,
+              name: "test",
+              status: "completed",
+              conclusion: "failure",
+              runner_name: "remote-coding",
+              html_url: "http://localhost:3000/alice/widgets/actions/runs/55/jobs/901",
+              started_at: "2026-12-20T01:00:05-08:00",
+              completed_at: "2026-12-20T01:02:00-08:00",
+              steps: [
+                {
+                  number: 1,
+                  name: "Checkout",
+                  status: "completed",
+                  conclusion: "success",
+                  started_at: "2026-12-20T01:00:05-08:00",
+                  completed_at: "2026-12-20T01:00:10-08:00",
+                },
+                {
+                  number: 2,
+                  name: "Run tests",
+                  status: "completed",
+                  conclusion: "failure",
+                  started_at: "2026-12-20T01:00:10-08:00",
+                  completed_at: "2026-12-20T01:02:00-08:00",
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (method === "GET" && path === "/repos/alice/widgets/actions/jobs/901/logs") {
+        expect(auth).toBe("token tok-ci-secret");
+        return new Response("step 1 ok\nFAIL: expected 1 to be 2\n", {
+          status: 200,
+          headers: { "content-type": "text/plain" },
+        });
+      }
+      if (method === "GET" && path === "/repos/alice/widgets/actions/runs/55/artifacts") {
+        return jsonRes({
+          total_count: 1,
+          artifacts: [
+            {
+              id: 77,
+              name: "coverage-report",
+              size_in_bytes: fakeZip.byteLength,
+              expired: false,
+              created_at: "2026-12-20T01:02:00-08:00",
+              expires_at: "2027-01-20T01:02:00-08:00",
+            },
+          ],
+        });
+      }
+      if (method === "GET" && path === "/repos/alice/widgets/actions/artifacts/77/zip") {
+        expect(auth).toBe("token tok-ci-secret");
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://blobs.example.test/signed/77.zip" },
+        });
+      }
+      if (method === "POST" && path.startsWith("/repos/alice/widgets/actions/runs/55/")) {
+        rerunCalls.push(path);
+        return jsonRes({}, 201);
+      }
+      return jsonRes({ message: `unhandled ${method} ${path}` }, 404);
+    };
+
+    const adapter = new GiteaForgeAdapter({ config: PROVIDER, secrets, fetch: ciFetch, env: {} });
+
+    const runs = await adapter.listCiRuns(REPO, { headSha: "head111" });
+    expect(runs).toHaveLength(1);
+    expect(runs[0]?.id).toBe(55);
+    expect(runs[0]?.createdAt).toBe("2026-12-20T09:00:00.000Z");
+
+    const jobs = await adapter.listCiJobs(REPO, 55);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]?.runnerName).toBe("remote-coding");
+    expect(jobs[0]?.steps.map((s) => `${s.number}:${s.name}:${s.conclusion}`)).toEqual([
+      "1:Checkout:success",
+      "2:Run tests:failure",
+    ]);
+
+    const logs = await adapter.getCiJobLogs(REPO, 901);
+    expect(logs).toContain("FAIL: expected 1 to be 2");
+
+    const artifacts = await adapter.listCiArtifacts(REPO, 55);
+    expect(artifacts).toHaveLength(1);
+    expect(artifacts[0]?.name).toBe("coverage-report");
+
+    const downloaded = await adapter.downloadCiArtifact(REPO, 77);
+    expect(downloaded.equals(fakeZip)).toBe(true);
+    // Cross-origin blob redirect must NOT receive the Gitea PAT.
+    expect(artifactRedirectHeaders).toEqual([
+      { url: "https://blobs.example.test/signed/77.zip", auth: null },
+    ]);
+
+    await adapter.rerunCi(REPO, 55, { jobId: 901 });
+    await adapter.rerunCi(REPO, 55, { failedOnly: true });
+    await adapter.rerunCi(REPO, 55, { failedOnly: false });
+    expect(rerunCalls).toEqual([
+      "/repos/alice/widgets/actions/runs/55/jobs/901/rerun",
+      "/repos/alice/widgets/actions/runs/55/rerun-failed-jobs",
+      "/repos/alice/widgets/actions/runs/55/rerun",
+    ]);
+  });
 });

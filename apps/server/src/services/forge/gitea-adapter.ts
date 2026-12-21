@@ -1,6 +1,9 @@
 import type {
   ChecksState,
   CreateGithubIssueRequest,
+  ForgeCiArtifact,
+  ForgeCiJob,
+  ForgeCiRun,
   ForgeConnection,
   ForgeProviderConfig,
   ForgeRepo,
@@ -19,6 +22,14 @@ import type { EvidenceFile, PublishedEvidence } from "../github/evidence";
 import { CODEDEN_COMMENT_MARKER, isCodedenComment } from "../github/issues";
 import type { PrInfo } from "../github/pr-files";
 import type { SecretStore } from "../secrets";
+import {
+  giteaDownloadCiArtifact,
+  giteaGetCiJobLogs,
+  giteaListCiArtifacts,
+  giteaListCiJobs,
+  giteaListCiRuns,
+  giteaRerunCi,
+} from "./gitea-actions";
 import { GiteaAuth } from "./gitea-auth";
 import { GITEA_PAGE_LIMIT, GiteaClient } from "./gitea-client";
 import {
@@ -396,5 +407,40 @@ export class GiteaForgeAdapter implements ForgeAdapter {
 
   revertMatches(repo: ForgeRepo, revert: { headSha: string; mergeSha: string }): Promise<boolean> {
     return giteaRevertMatches(this.client, repo, revert);
+  }
+
+  listCiRuns(
+    repo: ForgeRepo,
+    opts?: { branch?: string; headSha?: string; status?: string; limit?: number },
+  ): Promise<ForgeCiRun[]> {
+    return giteaListCiRuns(this.client, repo, opts);
+  }
+
+  listCiJobs(repo: ForgeRepo, runId: number): Promise<ForgeCiJob[]> {
+    return giteaListCiJobs(this.client, repo, runId);
+  }
+
+  getCiJobLogs(repo: ForgeRepo, jobId: number, opts?: { maxBytes?: number }): Promise<string> {
+    return giteaGetCiJobLogs(this.client, repo, jobId, opts);
+  }
+
+  listCiArtifacts(repo: ForgeRepo, runId: number): Promise<ForgeCiArtifact[]> {
+    return giteaListCiArtifacts(this.client, repo, runId);
+  }
+
+  downloadCiArtifact(
+    repo: ForgeRepo,
+    artifactId: number,
+    opts?: { maxBytes?: number },
+  ): Promise<Buffer> {
+    return giteaDownloadCiArtifact(this.client, repo, artifactId, opts);
+  }
+
+  rerunCi(
+    repo: ForgeRepo,
+    runId: number,
+    opts?: { jobId?: number; failedOnly?: boolean },
+  ): Promise<void> {
+    return giteaRerunCi(this.client, repo, runId, opts);
   }
 }

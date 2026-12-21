@@ -348,6 +348,9 @@ export function fixPrompt(
       ? `It also has merge conflicts with \`${conflictsWith}\`: rebase onto the latest \`origin/${conflictsWith}\` first and resolve them, keeping both sides' intent.`
       : "",
     "",
+    failed.some((c) => c.name === "ci")
+      ? "For CI failures, inspect step statuses and execution logs with `get_ci_run` and `get_ci_logs` (plus `download_ci_artifact` or `rerun_ci_run` if needed)."
+      : "",
     "Fix these in the same branch, run the tests, commit and push (call `create_pull_request` again to update the PR), attach fresh test output with `attach_evidence`, then call `finish`.",
   ]
     .filter((l) => l !== "")

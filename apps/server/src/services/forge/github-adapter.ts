@@ -2,6 +2,9 @@ import {
   BUILTIN_GITHUB_PROVIDER,
   type ChecksState,
   type CreateGithubIssueRequest,
+  type ForgeCiArtifact,
+  type ForgeCiJob,
+  type ForgeCiRun,
   type ForgeConnection,
   type ForgeProviderConfig,
   type ForgeRepo,
@@ -22,6 +25,14 @@ import { authorAssociation, fetchPullRequests, toGithubPr } from "../github/grap
 import { commentOnIssue } from "../github/issues";
 import { type PrInfo, readPrInfo, toUnifiedPatch } from "../github/pr-files";
 import type { SecretStore } from "../secrets";
+import {
+  githubDownloadCiArtifact,
+  githubGetCiJobLogs,
+  githubListCiArtifacts,
+  githubListCiJobs,
+  githubListCiRuns,
+  githubRerunCi,
+} from "./github-actions";
 import {
   githubActionsAvailable,
   githubChecksForCommit,
@@ -403,5 +414,40 @@ export class GithubForgeAdapter implements ForgeAdapter {
 
   revertMatches(repo: ForgeRepo, revert: { headSha: string; mergeSha: string }): Promise<boolean> {
     return githubRevertMatches(this.deps.client, repo, revert);
+  }
+
+  listCiRuns(
+    repo: ForgeRepo,
+    opts?: { branch?: string; headSha?: string; status?: string; limit?: number },
+  ): Promise<ForgeCiRun[]> {
+    return githubListCiRuns(this.deps.client, repo, opts);
+  }
+
+  listCiJobs(repo: ForgeRepo, runId: number): Promise<ForgeCiJob[]> {
+    return githubListCiJobs(this.deps.client, repo, runId);
+  }
+
+  getCiJobLogs(repo: ForgeRepo, jobId: number, opts?: { maxBytes?: number }): Promise<string> {
+    return githubGetCiJobLogs(this.deps.client, repo, jobId, opts);
+  }
+
+  listCiArtifacts(repo: ForgeRepo, runId: number): Promise<ForgeCiArtifact[]> {
+    return githubListCiArtifacts(this.deps.client, repo, runId);
+  }
+
+  downloadCiArtifact(
+    repo: ForgeRepo,
+    artifactId: number,
+    opts?: { maxBytes?: number },
+  ): Promise<Buffer> {
+    return githubDownloadCiArtifact(this.deps.client, repo, artifactId, opts);
+  }
+
+  rerunCi(
+    repo: ForgeRepo,
+    runId: number,
+    opts?: { jobId?: number; failedOnly?: boolean },
+  ): Promise<void> {
+    return githubRerunCi(this.deps.client, repo, runId, opts);
   }
 }

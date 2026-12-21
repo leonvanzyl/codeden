@@ -103,7 +103,7 @@ export function prFeedbackFor(
       text: [
         `CI failed on your pull request #${pr.number} (commit ${short}). Failing checks:`,
         list,
-        "Inspect the failure details (check links above, `get_pr_status`, or `gh run view <run-id> --log-failed` on GitHub), fix the cause, and push.",
+        "Inspect the failure details (`get_ci_run` for job/step statuses, `get_ci_logs` for failing job logs, `download_ci_artifact` for artifacts, or `get_pr_status`), fix the cause, and push (or call `rerun_ci_run` for a transient infra failure).",
       ].join("\n"),
     });
   }

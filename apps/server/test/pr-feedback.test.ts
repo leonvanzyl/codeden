@@ -98,7 +98,8 @@ describe("PR feedback for sessions the user started", () => {
     expect(sent[0]?.input.text).toContain("CI failed on your pull request #1 (commit sha-2)");
     expect(sent[0]?.input.text).toContain("- test (failure): https://ci/test");
     expect(sent[0]?.input.text).not.toContain("lint");
-    expect(sent[0]?.input.text).toContain("gh run view <run-id> --log-failed");
+    expect(sent[0]?.input.text).toContain("get_ci_run");
+    expect(sent[0]?.input.text).toContain("get_ci_logs");
 
     // Another sync of the same head says nothing new.
     env.gh.touch(1, () => undefined);

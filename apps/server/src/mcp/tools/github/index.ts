@@ -1,5 +1,12 @@
 import type { AnyServerTool } from "../../define";
 import { attachEvidenceTool } from "./attach-evidence";
+import {
+  downloadCiArtifactTool,
+  getCiLogsTool,
+  getCiRunTool,
+  listCiRunsTool,
+  rerunCiRunTool,
+} from "./ci-tools";
 import { commentOnIssueTool } from "./comment-on-issue";
 import { createPullRequestTool } from "./create-pull-request";
 import { getPrStatusTool } from "./get-pr-status";
@@ -12,4 +19,9 @@ export const githubTools: AnyServerTool[] = [
   commentOnIssueTool,
   getPrStatusTool,
   listPullRequestsTool,
+  listCiRunsTool,
+  getCiRunTool,
+  getCiLogsTool,
+  downloadCiArtifactTool,
+  rerunCiRunTool,
 ];
