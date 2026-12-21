@@ -71,8 +71,8 @@ export interface LauncherDeps extends RunnerDeps {
     Partial<Pick<SandboxService, "deviceCredentials" | "power" | "recordFor">>;
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
-  /** Projects whose sessions start clean (`Settings.cleanSessions`). */
-  cleanSessions: () => Record<string, boolean>;
+  /** Projects whose sessions start clean (`Settings.cleanSessions`); absent means none. */
+  cleanSessions?: () => Record<string, boolean>;
 }
 
 /**
@@ -593,7 +593,7 @@ export class SessionLauncher {
       mcpServers,
       ...(ownBranch(session) ? { ownBranch: ownBranch(session) } : {}),
       ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
-      ...(project && this.deps.cleanSessions()[project.id] ? { cleanSession: true } : {}),
+      ...(project && this.deps.cleanSessions?.()[project.id] ? { cleanSession: true } : {}),
     });
   }
 
