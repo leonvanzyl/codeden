@@ -345,7 +345,9 @@ export class GithubFactoryPort implements FactoryGithub {
 
   private async factoryPr(projectId: string, pr: GithubPrDetails): Promise<FactoryPr> {
     // Read pinned to this read's head commit, so it is that head's (`diffKeyAt`).
-    const diffKey = pr.headSha ? await this.diffKeyAt(projectId, pr.baseBranch, pr.headSha) : null;
+    const diffKey = pr.headSha
+      ? await this.diffKeyAt(projectId, pr.number, pr.baseBranch, pr.headSha)
+      : null;
     return {
       diffKey,
       ref: { number: pr.number, url: pr.url, state: pr.state, title: pr.title },
@@ -485,16 +487,17 @@ export class GithubFactoryPort implements FactoryGithub {
 
   private async diffKeyAt(
     projectId: string,
+    prNumber: number,
     baseBranch: string,
     headSha: string,
   ): Promise<string | null> {
     const { repo, adapter } = this.github.adapterForProject(projectId);
-    const key = `${repo.providerId}:${canonicalForgeBaseUrl(repo.baseUrl)}:${repo.owner}/${repo.repo}@${headSha}:${baseBranch}`;
+    const key = `${repo.providerId}:${canonicalForgeBaseUrl(repo.baseUrl)}:${repo.owner}/${repo.repo}#${prNumber}@${headSha}:${baseBranch}`;
     const hit = this.diffKeys.get(key);
     if (hit !== undefined) return hit;
-    let cmp: Awaited<ReturnType<typeof adapter.compareCommits>>;
+    let cmp: Awaited<ReturnType<typeof adapter.prDiffFilesAt>>;
     try {
-      cmp = await adapter.compareCommits(repo, baseBranch, headSha);
+      cmp = await adapter.prDiffFilesAt(repo, prNumber, baseBranch, headSha);
     } catch (error) {
       const code = error instanceof ServiceError ? error.code : null;
       if (code !== "github_not_found" && code !== "github_validation") throw error;

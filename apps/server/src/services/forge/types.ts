@@ -49,6 +49,9 @@ export interface ForgeCompareResult {
   complete: boolean;
 }
 
+/** Branch CI policy: a conclusive verdict, or active workflow YAML sources to evaluate. */
+export type ForgeBranchCiPolicy = "required" | "configured" | "unknown" | "absent" | string[];
+
 /** Who opened an issue or wrote a comment/review. */
 export interface ForgeActor {
   login: string | null;
@@ -143,7 +146,16 @@ export interface ForgeAdapter {
   getBranchHead(repo: ForgeRepo, branch: string): Promise<string>;
   mainShaAt(repo: ForgeRepo, branch: string, at: string): Promise<string | null>;
   compareCommits(repo: ForgeRepo, base: string, head: string): Promise<ForgeCompareResult>;
+  /** Diff files + patches pinned to a specific PR head commit (`headSha`), failing closed on races. */
+  prDiffFilesAt(
+    repo: ForgeRepo,
+    number: number,
+    baseBranch: string,
+    headSha: string,
+  ): Promise<ForgeCompareResult>;
   actionsAvailable(repo: ForgeRepo): Promise<boolean | null>;
+  /** Read branch protection status-check rules and active CI workflow YAML sources for `branch`. */
+  branchCiPolicy(repo: ForgeRepo, branch: string): Promise<ForgeBranchCiPolicy>;
   shareVision(repo: ForgeRepo, path: string, contents: string): Promise<GitHubPrRef | null>;
   revertMerge(
     repo: ForgeRepo,

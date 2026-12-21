@@ -157,6 +157,8 @@ function racingGithub(filesAt: Record<string, CompareFile[] | Error>, headSha = 
         complete: at.length < 300,
       };
     },
+    prDiffFilesAt: async (r: unknown, _number: number, base: string, head: string) =>
+      adapter.compareCommits(r, base, head),
   };
   const github = {
     githubRepo: () => repo,

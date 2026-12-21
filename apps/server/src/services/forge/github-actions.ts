@@ -1,6 +1,7 @@
 import { ForgeCiArtifact, ForgeCiJob, ForgeCiRun, type ForgeRepo } from "@codeden/contracts";
 import { ServiceError } from "../errors";
 import type { GithubClient } from "../github/client";
+import type { ForgeBranchCiPolicy } from "./types";
 
 const DEFAULT_LOG_MAX_BYTES = 2 * 1024 * 1024;
 const DEFAULT_ARTIFACT_MAX_BYTES = 25 * 1024 * 1024;
@@ -196,5 +197,65 @@ export async function githubRerunCi(
       repo: repo.repo,
       run_id: runId,
     });
+  });
+}
+
+/** Read GitHub branch protections / rulesets and active workflow YAML files for `branch`. */
+export async function githubBranchCiPolicy(
+  client: GithubClient,
+  repo: ForgeRepo,
+  branch: string,
+): Promise<ForgeBranchCiPolicy> {
+  const { owner, repo: name } = repo;
+  return client.run(async (o) => {
+    const { data: base } = await o.rest.repos.getBranch({ owner, repo: name, branch });
+    if (base.protection?.required_status_checks?.contexts?.length) return "required" as const;
+    if (base.protected) {
+      const { data: rules, headers } = await o.request(
+        "GET /repos/{owner}/{repo}/rules/branches/{branch}",
+        { owner, repo: name, branch, per_page: 100 },
+      );
+      if (
+        rules.some((r) => ["required_status_checks", "workflows", "code_scanning"].includes(r.type))
+      )
+        return "required" as const;
+      if (headers.link?.includes('rel="next"')) return "unknown" as const;
+    }
+    const listing = await o.rest.actions
+      .listRepoWorkflows({ owner, repo: name, per_page: 100 })
+      .catch(() => null);
+    if (!listing) {
+      // A fine-grained token may read contents but not Actions. A complete
+      // tree with no workflow directory is still conclusive on a new repo.
+      const tree = await o.rest.git.getTree({
+        owner,
+        repo: name,
+        tree_sha: base.commit.commit.tree.sha,
+      });
+      if (tree.data.truncated) return "unknown" as const;
+      const github = tree.data.tree.find((t) => t.path === ".github");
+      if (!github) return "absent" as const;
+      if (!github.sha || github.type !== "tree") return "unknown" as const;
+      const folder = await o.rest.git.getTree({ owner, repo: name, tree_sha: github.sha });
+      return folder.data.truncated || folder.data.tree.some((t) => t.path === "workflows")
+        ? ("unknown" as const)
+        : ("absent" as const);
+    }
+    const { data } = listing;
+    if (data.total_count > data.workflows.length) return "unknown" as const;
+    const active = data.workflows.filter((w) => w.state === "active");
+    if (active.length > 12) return "unknown" as const;
+    const sources: string[] = [];
+    for (const w of active) {
+      const { data: file } = await o.rest.repos.getContent({
+        owner,
+        repo: name,
+        path: w.path,
+        ref: base.commit.sha,
+      });
+      if (!("content" in file) || file.encoding !== "base64") return "unknown" as const;
+      sources.push(Buffer.from(file.content, "base64").toString());
+    }
+    return sources;
   });
 }

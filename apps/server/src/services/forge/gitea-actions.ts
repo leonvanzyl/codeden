@@ -1,7 +1,9 @@
 import { ForgeCiArtifact, ForgeCiJob, ForgeCiRun, type ForgeRepo } from "@codeden/contracts";
+import { ServiceError } from "../errors";
 import type { GiteaClient } from "./gitea-client";
 import { normalizeGiteaTimestamp } from "./gitea-diff";
 import { giteaRepoBase as repoBase } from "./gitea-meta";
+import type { ForgeBranchCiPolicy } from "./types";
 
 const DEFAULT_LOG_MAX_BYTES = 2 * 1024 * 1024;
 const DEFAULT_ARTIFACT_MAX_BYTES = 25 * 1024 * 1024;
@@ -196,4 +198,166 @@ export async function giteaRerunCi(
   await client.request(`${repoBase(repo)}/actions/runs/${runId}/${suffix}`, {
     method: "POST",
   });
+}
+
+function encodePath(path: string): string {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
+
+/** Simple glob match for Gitea branch-protection `rule_name` / `branch_name` patterns. */
+function matchesBranchPattern(pattern: string, branch: string): boolean {
+  if (pattern === branch) return true;
+  if (!pattern.includes("*") && !pattern.includes("?")) return false;
+  const escaped = pattern
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, ".*")
+    .replace(/\?/g, ".");
+  return new RegExp(`^${escaped}$`).test(branch);
+}
+
+interface RawGiteaBranch {
+  protected?: boolean;
+  enable_status_check?: boolean;
+  status_check_contexts?: string[] | null;
+  commit?: { id?: string } | null;
+}
+
+interface RawGiteaBranchProtection {
+  rule_name?: string;
+  branch_name?: string;
+  enable_status_check?: boolean;
+  status_check_contexts?: string[] | null;
+}
+
+interface RawGiteaWorkflow {
+  path?: string;
+  state?: string;
+}
+
+interface RawGiteaContentFile {
+  name?: string;
+  path?: string;
+  type?: string;
+  encoding?: string;
+  content?: string;
+}
+
+/**
+ * Read Gitea branch protection required checks and active workflow YAML files for `branch`.
+ * Mirrors GitHub's `branchPolicy`: fails closed (`"unknown"`) on truncated listings, unreadable
+ * workflow files, or >12 active workflows, and returns workflow YAML sources for `triggersCi()`.
+ */
+export async function giteaBranchCiPolicy(
+  client: GiteaClient,
+  repo: ForgeRepo,
+  branch: string,
+): Promise<ForgeBranchCiPolicy> {
+  const base = await client.json<RawGiteaBranch>(
+    `${repoBase(repo)}/branches/${encodePath(branch)}`,
+  );
+  if (base.enable_status_check && (base.status_check_contexts?.length ?? 0) > 0) {
+    return "required";
+  }
+  if (base.protected && base.enable_status_check === undefined) {
+    // Older Gitea builds may omit `enable_status_check` on `/branches/{branch}`: check rules.
+    try {
+      const rules = await client.json<RawGiteaBranchProtection[]>(
+        `${repoBase(repo)}/branch_protections`,
+      );
+      if (
+        Array.isArray(rules) &&
+        rules.some((r) => {
+          const pat = r.rule_name || r.branch_name || "";
+          return (
+            Boolean(pat) &&
+            matchesBranchPattern(pat, branch) &&
+            Boolean(r.enable_status_check) &&
+            (r.status_check_contexts?.length ?? 0) > 0
+          );
+        })
+      ) {
+        return "required";
+      }
+    } catch (error) {
+      if (error instanceof ServiceError && error.code === "github_not_allowed") return "unknown";
+      throw error;
+    }
+  }
+
+  const repoInfo = await client.json<{ has_actions?: boolean }>(repoBase(repo));
+  if (repoInfo.has_actions === false) return "absent";
+
+  const refSha = base.commit?.id || branch;
+  let workflowPaths: string[] | null = null;
+
+  try {
+    const listing = await client.json<{
+      total_count?: number;
+      workflows?: RawGiteaWorkflow[] | null;
+    }>(`${repoBase(repo)}/actions/workflows`, { query: { limit: 50 } });
+    const workflows = Array.isArray(listing.workflows) ? listing.workflows : [];
+    if (typeof listing.total_count === "number" && listing.total_count > workflows.length) {
+      return "unknown";
+    }
+    const active = workflows.filter((w) => !w.state || w.state.toLowerCase() === "active");
+    if (active.length > 12) return "unknown";
+    workflowPaths = active.map((w) => w.path ?? "").filter(Boolean);
+    if (workflowPaths.length !== active.length) return "unknown";
+  } catch (error) {
+    if (
+      !(
+        error instanceof ServiceError &&
+        (error.code === "github_not_found" || error.code === "github_not_allowed")
+      )
+    ) {
+      throw error;
+    }
+    // Older Gitea without `/actions/workflows` or a token without Actions scope: inspect directories.
+    const found: string[] = [];
+    for (const dir of [".gitea/workflows", ".github/workflows"]) {
+      try {
+        const entries = await client.json<RawGiteaContentFile[]>(
+          `${repoBase(repo)}/contents/${encodePath(dir)}`,
+          { query: { ref: refSha } },
+        );
+        if (!Array.isArray(entries)) return "unknown";
+        for (const e of entries) {
+          if (e.type === "file" && /\.ya?ml$/i.test(e.name ?? "")) {
+            found.push(e.path || `${dir}/${e.name}`);
+          }
+        }
+      } catch (dirErr) {
+        if (dirErr instanceof ServiceError && dirErr.code === "github_not_found") continue;
+        if (dirErr instanceof ServiceError && dirErr.code === "github_not_allowed") {
+          return "unknown";
+        }
+        throw dirErr;
+      }
+    }
+    if (found.length > 12) return "unknown";
+    workflowPaths = found;
+  }
+
+  if (workflowPaths.length === 0) return "absent";
+
+  const sources: string[] = [];
+  for (const wfPath of workflowPaths) {
+    try {
+      const file = await client.json<RawGiteaContentFile>(
+        `${repoBase(repo)}/contents/${encodePath(wfPath)}`,
+        { query: { ref: refSha } },
+      );
+      if (file.encoding !== "base64" || typeof file.content !== "string") return "unknown";
+      sources.push(Buffer.from(file.content, "base64").toString("utf8"));
+    } catch (fileErr) {
+      if (
+        fileErr instanceof ServiceError &&
+        (fileErr.code === "github_not_found" || fileErr.code === "github_not_allowed")
+      ) {
+        return "unknown";
+      }
+      throw fileErr;
+    }
+  }
+  return sources;
 }

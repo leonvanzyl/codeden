@@ -70,6 +70,7 @@ export interface GiteaPullRequest {
     repo?: { full_name?: string; name?: string; owner?: GiteaUser | null } | null;
   } | null;
   base?: { ref?: string; sha?: string } | null;
+  merge_base?: string | null;
   additions?: number;
   deletions?: number;
   changed_files?: number;

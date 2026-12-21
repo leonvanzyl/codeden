@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ForgeProviderConfig, ForgeRepo, GithubIssue, GithubPr } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { triggersCi } from "../src/services/factory/ci-policy";
+import { prDiffKey } from "../src/services/factory/diff-key";
 import { GiteaForgeAdapter } from "../src/services/forge/gitea-adapter";
 import { GiteaAuth, parseTeaConfig } from "../src/services/forge/gitea-auth";
 import {
@@ -1206,5 +1208,238 @@ describe("GiteaForgeAdapter full parity", () => {
       "/repos/alice/widgets/actions/runs/55/rerun-failed-jobs",
       "/repos/alice/widgets/actions/runs/55/rerun",
     ]);
+  });
+
+  it("evaluates Gitea branch protection required checks and workflow YAML triggers in branchCiPolicy", async () => {
+    const secrets = new MemorySecretStore();
+    await secrets.set("forge.local-gitea.token", "tok-policy");
+
+    let branchState: {
+      protected?: boolean;
+      enable_status_check?: boolean;
+      status_check_contexts?: string[];
+    } = { protected: true, enable_status_check: true, status_check_contexts: ["ci / test"] };
+    let hasActions = true;
+    let workflowsMode: "active" | "disabled" | "truncated" | "fallback-dir" = "active";
+    const wfYaml = "on:\n  pull_request:\n    branches: [main]\njobs:\n  test: {}\n";
+
+    const policyFetch: typeof fetch = async (input) => {
+      const url = new URL(
+        typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+      );
+      const path = url.pathname.replace(/^\/api\/v1/, "");
+      if (path === "/repos/alice/widgets/branches/main") {
+        return jsonRes({ ...branchState, commit: { id: "base-sha-1" } });
+      }
+      if (path === "/repos/alice/widgets") {
+        return jsonRes({ has_actions: hasActions });
+      }
+      if (path === "/repos/alice/widgets/actions/workflows") {
+        if (workflowsMode === "fallback-dir") return jsonRes({ message: "Not Found" }, 404);
+        if (workflowsMode === "truncated") {
+          return jsonRes({
+            total_count: 2,
+            workflows: [{ path: ".gitea/workflows/ci.yml", state: "active" }],
+          });
+        }
+        if (workflowsMode === "disabled") {
+          return jsonRes({
+            total_count: 1,
+            workflows: [{ path: ".gitea/workflows/ci.yml", state: "disabled" }],
+          });
+        }
+        return jsonRes({
+          total_count: 1,
+          workflows: [{ path: ".gitea/workflows/ci.yml", state: "active" }],
+        });
+      }
+      if (path === "/repos/alice/widgets/contents/.gitea/workflows") {
+        return jsonRes([{ name: "ci.yml", path: ".gitea/workflows/ci.yml", type: "file" }]);
+      }
+      if (path === "/repos/alice/widgets/contents/.github/workflows") {
+        return jsonRes({ message: "Not Found" }, 404);
+      }
+      if (path === "/repos/alice/widgets/contents/.gitea/workflows/ci.yml") {
+        return jsonRes({
+          encoding: "base64",
+          content: Buffer.from(wfYaml, "utf8").toString("base64"),
+        });
+      }
+      return jsonRes({ message: `unhandled ${path}` }, 404);
+    };
+
+    const adapter = new GiteaForgeAdapter({
+      config: PROVIDER,
+      secrets,
+      fetch: policyFetch,
+      env: {},
+    });
+
+    // 1. Branch protection with required status checks -> "required".
+    expect(await adapter.branchCiPolicy(REPO, "main")).toBe("required");
+
+    // 2. No required checks, active workflow -> YAML sources evaluated by triggersCi().
+    branchState = { protected: false, enable_status_check: false, status_check_contexts: [] };
+    const sources = await adapter.branchCiPolicy(REPO, "main");
+    expect(Array.isArray(sources)).toBe(true);
+    const list = sources as string[];
+    expect(list.some((s) => triggersCi(s, "main", "feat/x"))).toBe(true);
+    expect(list.some((s) => triggersCi(s, "release", "feat/x"))).toBe(false);
+
+    // 3. Disabled workflow -> "absent".
+    workflowsMode = "disabled";
+    expect(await adapter.branchCiPolicy(REPO, "main")).toBe("absent");
+
+    // 4. Truncated workflow listing -> fail closed "unknown".
+    workflowsMode = "truncated";
+    expect(await adapter.branchCiPolicy(REPO, "main")).toBe("unknown");
+
+    // 5. Older Gitea without `/actions/workflows` falls back to `.gitea/workflows` contents.
+    workflowsMode = "fallback-dir";
+    const fallback = await adapter.branchCiPolicy(REPO, "main");
+    expect(Array.isArray(fallback)).toBe(true);
+    expect((fallback as string[]).some((s) => triggersCi(s, "main", "feat/x"))).toBe(true);
+
+    // 6. Repo with Actions disabled -> "absent".
+    hasActions = false;
+    expect(await adapter.branchCiPolicy(REPO, "main")).toBe("absent");
+  });
+
+  it("computes race-safe prDiffFilesAt fingerprints on Gitea that survive update-branch and catch edits, modes, binaries, and head races", async () => {
+    const secrets = new MemorySecretStore();
+    await secrets.set("forge.local-gitea.token", "tok-diffkey");
+
+    let prHead = "head-v1";
+    let prBase = "base-v1";
+    let prMergeBase = "mb-v1";
+    let moveHeadMidRead = false;
+    let prReads = 0;
+    let currentFiles: Array<{
+      filename: string;
+      status: string;
+      additions: number;
+      deletions: number;
+    }> = [{ filename: "src/app.ts", status: "modified", additions: 1, deletions: 0 }];
+    let currentDiff = [
+      "diff --git a/src/app.ts b/src/app.ts",
+      "index 1111111..2222222 100644",
+      "--- a/src/app.ts",
+      "+++ b/src/app.ts",
+      "@@ -10,2 +10,3 @@ export function run() {",
+      "   const a = 1;",
+      "+  const b = 2;",
+      "   return a;",
+      "",
+    ].join("\n");
+    let binarySha = "bin-sha-1";
+
+    const diffFetch: typeof fetch = async (input) => {
+      const url = new URL(
+        typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+      );
+      const path = url.pathname.replace(/^\/api\/v1/, "");
+      if (path === "/repos/alice/widgets/pulls/42") {
+        prReads++;
+        const sha = moveHeadMidRead && prReads >= 2 ? "head-raced" : prHead;
+        return jsonRes({
+          number: 42,
+          title: "PR",
+          state: "open",
+          html_url: "http://localhost:3000/alice/widgets/pulls/42",
+          updated_at: "2026-12-20T00:00:00Z",
+          head: { ref: "feat/x", sha },
+          base: { ref: "main", sha: prBase },
+          merge_base: prMergeBase,
+          changed_files: currentFiles.length,
+        });
+      }
+      if (path === "/repos/alice/widgets/pulls/42/files") {
+        return jsonRes(currentFiles);
+      }
+      if (path === "/repos/alice/widgets/pulls/42.diff") {
+        return new Response(currentDiff, { status: 200 });
+      }
+      if (path === "/repos/alice/widgets/contents/assets/logo.png") {
+        return jsonRes({ sha: binarySha });
+      }
+      return jsonRes({ message: `unhandled ${path}` }, 404);
+    };
+
+    const adapter = new GiteaForgeAdapter({ config: PROVIDER, secrets, fetch: diffFetch, env: {} });
+
+    const cmp1 = await adapter.prDiffFilesAt(REPO, 42, "main", "head-v1");
+    expect(cmp1.complete).toBe(true);
+    const key1 = prDiffKey(cmp1.files, cmp1.files.length);
+    expect(key1).toBeTruthy();
+
+    // Update-branch / rebase: head, base, index hashes, and hunk line numbers all move,
+    // while the PR's actual hunk content stays identical -> exact same diffKey.
+    prHead = "head-rebased";
+    prBase = "base-v2";
+    prMergeBase = "mb-v2";
+    currentDiff = [
+      "diff --git a/src/app.ts b/src/app.ts",
+      "index 9999999..aaaaaaa 100644",
+      "--- a/src/app.ts",
+      "+++ b/src/app.ts",
+      "@@ -25,2 +25,3 @@ export function run() {",
+      "   const a = 1;",
+      "+  const b = 2;",
+      "   return a;",
+      "",
+    ].join("\n");
+    const cmpRebased = await adapter.prDiffFilesAt(REPO, 42, "main", "head-rebased");
+    expect(cmpRebased.complete).toBe(true);
+    expect(prDiffKey(cmpRebased.files, cmpRebased.files.length)).toBe(key1);
+
+    // Real code change -> different diffKey (invalidates prior approval).
+    prHead = "head-edited";
+    currentDiff = currentDiff.replace("+  const b = 2;", "+  const b = 3;");
+    const cmpEdited = await adapter.prDiffFilesAt(REPO, 42, "main", "head-edited");
+    expect(prDiffKey(cmpEdited.files, cmpEdited.files.length)).not.toBe(key1);
+
+    // Executable mode change (chmod +x) -> different diffKey.
+    prHead = "head-chmod";
+    currentDiff = [
+      "diff --git a/src/app.ts b/src/app.ts",
+      "old mode 100644",
+      "new mode 100755",
+      "index 9999999..aaaaaaa",
+      "--- a/src/app.ts",
+      "+++ b/src/app.ts",
+      "@@ -25,2 +25,3 @@ export function run() {",
+      "   const a = 1;",
+      "+  const b = 2;",
+      "   return a;",
+      "",
+    ].join("\n");
+    const cmpChmod = await adapter.prDiffFilesAt(REPO, 42, "main", "head-chmod");
+    expect(prDiffKey(cmpChmod.files, cmpChmod.files.length)).not.toBe(key1);
+
+    // Binary file resolves blob SHA at headSha so changed bytes produce a different key.
+    prHead = "head-bin-1";
+    currentFiles = [{ filename: "assets/logo.png", status: "added", additions: 0, deletions: 0 }];
+    currentDiff = [
+      "diff --git a/assets/logo.png b/assets/logo.png",
+      "new file mode 100644",
+      "index 0000000..1111111",
+      "Binary files /dev/null and b/assets/logo.png differ",
+      "",
+    ].join("\n");
+    const cmpBin1 = await adapter.prDiffFilesAt(REPO, 42, "main", "head-bin-1");
+    const keyBin1 = prDiffKey(cmpBin1.files, cmpBin1.files.length);
+    expect(keyBin1).toBeTruthy();
+
+    prHead = "head-bin-2";
+    binarySha = "bin-sha-2";
+    const cmpBin2 = await adapter.prDiffFilesAt(REPO, 42, "main", "head-bin-2");
+    expect(prDiffKey(cmpBin2.files, cmpBin2.files.length)).not.toBe(keyBin1);
+
+    // Mid-read head race -> fails closed (`complete: false`).
+    prHead = "head-bin-2";
+    prReads = 0;
+    moveHeadMidRead = true;
+    const cmpRaced = await adapter.prDiffFilesAt(REPO, 42, "main", "head-bin-2");
+    expect(cmpRaced.complete).toBe(false);
   });
 });

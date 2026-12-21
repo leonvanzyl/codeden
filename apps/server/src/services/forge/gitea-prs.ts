@@ -20,6 +20,8 @@ import {
   toGiteaPr,
 } from "./gitea-diff";
 import { type GiteaAssociationCache, giteaRepoBase } from "./gitea-meta";
+import { extractDiffPatchForKey, splitUnifiedDiff } from "./gitea-unified-diff";
+import type { ForgeCompareFile, ForgeCompareResult } from "./types";
 
 async function fetchOnePr(
   client: GiteaClient,
@@ -181,6 +183,104 @@ export async function giteaListPrFiles(
     client.text(`${giteaRepoBase(repo)}/pulls/${number}.diff`).catch(() => ""),
   ]);
   return combineGiteaPrFiles(files, diffText);
+}
+
+const MAX_PATCHLESS_BLOB_LOOKUPS = 20;
+
+function encodePath(path: string): string {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
+
+function normalizePrFileStatus(status: string): string {
+  switch (status.toLowerCase()) {
+    case "deleted":
+      return "removed";
+    case "changed":
+      return "modified";
+    default:
+      return status.toLowerCase();
+  }
+}
+
+/**
+ * Race-safe diff file list + hunk-only patches for `prDiffKey` on Gitea.
+ * Verifies the PR's `head.sha`, `base.sha`, and `merge_base` before AND after reading
+ * `/pulls/{n}/files` and `/pulls/{n}.diff`, returning `complete: false` if anything shifted
+ * mid-read. Resolves blob SHAs at `expectedHeadSha` for binary/patchless files (up to 20).
+ */
+export async function giteaPrDiffFilesAt(
+  client: GiteaClient,
+  repo: ForgeRepo,
+  number: number,
+  expectedHeadSha: string,
+): Promise<ForgeCompareResult> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const pr1 = await client.json<GiteaPullRequest>(`${giteaRepoBase(repo)}/pulls/${number}`);
+    if (pr1.head?.sha !== expectedHeadSha || !pr1.base?.sha) {
+      return { aheadBy: 1, behindBy: 0, files: [], complete: false };
+    }
+
+    const [rawFiles, diffText] = await Promise.all([
+      client.paginate<GiteaChangedFile>(`${giteaRepoBase(repo)}/pulls/${number}/files`, {}, 60),
+      client.text(`${giteaRepoBase(repo)}/pulls/${number}.diff`),
+    ]);
+
+    const pr2 = await client.json<GiteaPullRequest>(`${giteaRepoBase(repo)}/pulls/${number}`);
+    if (pr2.head?.sha !== expectedHeadSha) {
+      return { aheadBy: 1, behindBy: 0, files: [], complete: false };
+    }
+    if (pr2.base?.sha !== pr1.base.sha || (pr2.merge_base ?? null) !== (pr1.merge_base ?? null)) {
+      // Base moved mid-read while head stayed put: retry once for a clean snapshot.
+      if (attempt === 0) continue;
+      return { aheadBy: 1, behindBy: 0, files: [], complete: false };
+    }
+
+    if (rawFiles.length > 0 && !diffText.trim()) {
+      return { aheadBy: 1, behindBy: 0, files: [], complete: false };
+    }
+    const sections = splitUnifiedDiff(diffText);
+    const files: ForgeCompareFile[] = rawFiles.map((f) => {
+      const section =
+        sections.get(f.filename) ??
+        (f.previous_filename ? sections.get(f.previous_filename) : undefined);
+      const patch = section ? extractDiffPatchForKey(section) : null;
+      return {
+        path: f.filename,
+        ...(f.previous_filename ? { previousPath: f.previous_filename } : {}),
+        status: normalizePrFileStatus(f.status),
+        patch,
+        sha: null,
+      };
+    });
+
+    const patchless = files.filter((f) => f.patch === null);
+    if (patchless.length > 0 && patchless.length <= MAX_PATCHLESS_BLOB_LOOKUPS) {
+      for (const f of patchless) {
+        if (f.status === "removed") continue;
+        try {
+          const meta = await client.json<{ sha?: string }>(
+            `${giteaRepoBase(repo)}/contents/${encodePath(f.path)}`,
+            { query: { ref: expectedHeadSha } },
+          );
+          if (meta.sha) f.sha = meta.sha;
+        } catch (error) {
+          if (error instanceof ServiceError && error.code === "github_not_found") continue;
+          throw error;
+        }
+      }
+    }
+
+    const complete =
+      (typeof pr1.changed_files !== "number" || rawFiles.length >= pr1.changed_files) &&
+      rawFiles.length < 3000;
+    return {
+      aheadBy: rawFiles.length > 0 ? 1 : 0,
+      behindBy: 0,
+      files,
+      complete,
+    };
+  }
+  return { aheadBy: 1, behindBy: 0, files: [], complete: false };
 }
 
 export async function giteaMergePr(

@@ -153,3 +153,47 @@ export function combineGiteaPrFiles(
       null,
   }));
 }
+
+/**
+ * Extract the hunk-only patch from one `diff --git` section for `prDiffKey` fingerprinting.
+ * Strips volatile `index <old>..<new>` blob hashes (which change when the base branch moves
+ * elsewhere in the same file) while preserving mode changes (`old mode` -> `new mode`) and
+ * returning `null` for binary or patchless entries so the caller falls back to blob SHA hashing.
+ */
+export function extractDiffPatchForKey(section: string): string | null {
+  const lines = section.split(/\r?\n/);
+  let oldMode: string | null = null;
+  let newMode: string | null = null;
+  let specialMode: string | null = null;
+  let hunkIndex = -1;
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    if (line.startsWith("@@ ")) {
+      hunkIndex = i;
+      break;
+    }
+    if (line.startsWith("Binary files ") || line.startsWith("GIT binary patch")) {
+      return null;
+    }
+    if (line.startsWith("old mode ")) oldMode = line.slice("old mode ".length).trim();
+    else if (line.startsWith("new mode ")) newMode = line.slice("new mode ".length).trim();
+    else if (line.startsWith("new file mode ")) {
+      const m = line.slice("new file mode ".length).trim();
+      if (m !== "100644") specialMode = `new:${m}`;
+    } else if (line.startsWith("deleted file mode ")) {
+      const m = line.slice("deleted file mode ".length).trim();
+      if (m !== "100644") specialMode = `del:${m}`;
+    }
+  }
+  const modePrefix =
+    oldMode && newMode && oldMode !== newMode
+      ? `mode:${oldMode}->${newMode}`
+      : specialMode
+        ? `mode:${specialMode}`
+        : null;
+  if (hunkIndex === -1) {
+    return oldMode && newMode && oldMode !== newMode ? `mode:${oldMode}->${newMode}` : null;
+  }
+  const body = lines.slice(hunkIndex).join("\n").replace(/\n+$/, "");
+  return modePrefix ? `${modePrefix}\n${body}` : body;
+}

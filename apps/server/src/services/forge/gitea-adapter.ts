@@ -23,6 +23,7 @@ import { CODEDEN_COMMENT_MARKER, isCodedenComment } from "../github/issues";
 import type { PrInfo } from "../github/pr-files";
 import type { SecretStore } from "../secrets";
 import {
+  giteaBranchCiPolicy,
   giteaDownloadCiArtifact,
   giteaGetCiJobLogs,
   giteaListCiArtifacts,
@@ -65,10 +66,17 @@ import {
   giteaListOpenPrsForBranch,
   giteaListPrFiles,
   giteaMergePr,
+  giteaPrDiffFilesAt,
   giteaUpdatePr,
   giteaUpdatePrBranch,
 } from "./gitea-prs";
-import type { ForgeActor, ForgeAdapter, ForgeCompareResult, ForgeRawComment } from "./types";
+import type {
+  ForgeActor,
+  ForgeAdapter,
+  ForgeBranchCiPolicy,
+  ForgeCompareResult,
+  ForgeRawComment,
+} from "./types";
 
 export interface GiteaAdapterDeps {
   config: ForgeProviderConfig;
@@ -390,8 +398,21 @@ export class GiteaForgeAdapter implements ForgeAdapter {
     return giteaCompareCommits(this.client, repo, base, head);
   }
 
+  prDiffFilesAt(
+    repo: ForgeRepo,
+    number: number,
+    _baseBranch: string,
+    headSha: string,
+  ): Promise<ForgeCompareResult> {
+    return giteaPrDiffFilesAt(this.client, repo, number, headSha);
+  }
+
   actionsAvailable(repo: ForgeRepo): Promise<boolean | null> {
     return giteaActionsAvailable(this.client, repo, this.deps.log);
+  }
+
+  branchCiPolicy(repo: ForgeRepo, branch: string): Promise<ForgeBranchCiPolicy> {
+    return giteaBranchCiPolicy(this.client, repo, branch);
   }
 
   shareVision(repo: ForgeRepo, path: string, contents: string): Promise<GitHubPrRef | null> {

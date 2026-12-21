@@ -26,6 +26,7 @@ import { commentOnIssue } from "../github/issues";
 import { type PrInfo, readPrInfo, toUnifiedPatch } from "../github/pr-files";
 import type { SecretStore } from "../secrets";
 import {
+  githubBranchCiPolicy,
   githubDownloadCiArtifact,
   githubGetCiJobLogs,
   githubListCiArtifacts,
@@ -46,7 +47,13 @@ import {
   githubRevertMerge,
   githubShareVision,
 } from "./github-ops";
-import type { ForgeActor, ForgeAdapter, ForgeCompareResult, ForgeRawComment } from "./types";
+import type {
+  ForgeActor,
+  ForgeAdapter,
+  ForgeBranchCiPolicy,
+  ForgeCompareResult,
+  ForgeRawComment,
+} from "./types";
 
 export interface GithubAdapterDeps {
   auth: GithubAuth;
@@ -397,8 +404,21 @@ export class GithubForgeAdapter implements ForgeAdapter {
     return githubCompareCommits(this.deps.client, repo, base, head);
   }
 
+  prDiffFilesAt(
+    repo: ForgeRepo,
+    _number: number,
+    baseBranch: string,
+    headSha: string,
+  ): Promise<ForgeCompareResult> {
+    return githubCompareCommits(this.deps.client, repo, baseBranch, headSha);
+  }
+
   actionsAvailable(repo: ForgeRepo): Promise<boolean | null> {
     return githubActionsAvailable(this.deps.client, repo, this.deps.log);
+  }
+
+  branchCiPolicy(repo: ForgeRepo, branch: string): Promise<ForgeBranchCiPolicy> {
+    return githubBranchCiPolicy(this.deps.client, repo, branch);
   }
 
   shareVision(repo: ForgeRepo, path: string, contents: string): Promise<GitHubPrRef | null> {
