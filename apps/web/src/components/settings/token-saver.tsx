@@ -16,17 +16,17 @@ const ROLES: { role: Role; label: string }[] = [
   { role: "agent", label: "Agent sessions" },
 ];
 
-/** Providers whose system prompt holds for the whole conversation (`capabilities.systemPrompt`). */
-function useCoveredProviders(): string {
+/** The names of the loaded providers with a capability, for a setting's help text. */
+export function useCoveredProviders(capability: "systemPrompt" | "cleanSessions"): string {
   const providers = useSnapshotData((s) => s.runner.providers, []);
-  const names = providers.filter((p) => p.capabilities.systemPrompt).map((p) => p.displayName);
+  const names = providers.filter((p) => p.capabilities[capability]).map((p) => p.displayName);
   return names.length > 0 ? names.join(", ") : "none of the loaded providers";
 }
 
 /** Settings > General: the token saver's global level and per-role defaults (#602). */
 export function TokenSaverSettingsSection() {
   const { settings, update } = useSettings();
-  const covered = useCoveredProviders();
+  const covered = useCoveredProviders("systemPrompt");
   const ts = settings.tokenSaver;
   return (
     <SettingsSection

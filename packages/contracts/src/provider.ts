@@ -104,6 +104,11 @@ export const ProviderCapabilities = z.object({
    * through `SessionOptions.projectDir`. False or absent: `ProviderInfo.models` holds everywhere.
    */
   projectModels: z.boolean().optional(),
+  /**
+   * Sessions can start without the user's hooks and plugins (`SessionOptions.cleanSession`). False
+   * or absent: the provider ignores the option.
+   */
+  cleanSessions: z.boolean().optional(),
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilities>;
 
@@ -298,6 +303,12 @@ export const SessionOptions = z.object({
    * (the session's project turned it off, `Project.agentCiEnv`, §4.2). Absent means true.
    */
   ciEnv: z.boolean().optional(),
+  /**
+   * Start without the hooks in the provider's settings files and without its plugins (the
+   * session's project turned on `Settings.cleanSessions`), where `capabilities.cleanSessions`.
+   * Instruction files, permission rules and CodeDen's own permission checks stay in force.
+   */
+  cleanSession: z.boolean().optional(),
   /** Extra directories the agent may read/write. */
   additionalDirectories: z.array(z.string()).default([]),
   /**

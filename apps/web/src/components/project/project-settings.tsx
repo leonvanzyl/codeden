@@ -2,6 +2,7 @@ import type { AutonomyLevel, Project } from "@codeden/contracts";
 import { Link } from "@tanstack/react-router";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
+import { ProjectCleanSessionsRow } from "@/components/settings/clean-sessions";
 import { Segmented, SettingRow, SettingsSection } from "@/components/settings/settings-ui";
 import { ProjectTokenSaverRow } from "@/components/settings/token-saver";
 import { AUTONOMY, AUTONOMY_LEVELS } from "@/components/thread/autonomy";
@@ -124,6 +125,7 @@ export function ProjectSettings({ project }: { project: Project }) {
         <SessionsKeepingLevel projectId={project.id} level={level} />
       </SettingRow>
       <ProjectTokenSaverRow project={project} />
+      <ProjectCleanSessionsRow project={project} />
     </SettingsSection>
   );
 }

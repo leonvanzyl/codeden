@@ -71,6 +71,8 @@ export interface LauncherDeps extends RunnerDeps {
     Partial<Pick<SandboxService, "deviceCredentials" | "power" | "recordFor">>;
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
+  /** Projects whose sessions start clean (`Settings.cleanSessions`). */
+  cleanSessions: () => Record<string, boolean>;
 }
 
 /**
@@ -548,7 +550,7 @@ export class SessionLauncher {
    * CodeDen system prompt, and, given the session's MCP token, CodeDen's MCP server through the
    * runner's local proxy. A session still planning reopens in plan mode; one whose plan was
    * approved reopens at its permission level. A project that turned off `CI=true` for its
-   * agents (`agentCiEnv`) sends `ciEnv: false`.
+   * agents (`agentCiEnv`) sends `ciEnv: false`; one with clean sessions sends `cleanSession`.
    */
   sessionOptions(session: Session, mcpToken: string | null = null): SessionOptions {
     const project = this.projectOf(session);
@@ -591,6 +593,7 @@ export class SessionLauncher {
       mcpServers,
       ...(ownBranch(session) ? { ownBranch: ownBranch(session) } : {}),
       ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
+      ...(project && this.deps.cleanSessions()[project.id] ? { cleanSession: true } : {}),
     });
   }
 
