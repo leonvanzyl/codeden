@@ -2,6 +2,7 @@ import {
   ArchivedSessionsQuery,
   CreateProjectRequest,
   checksOf,
+  isForgeProject,
   type ProjectChecksResponse,
   ProjectCommandsQuery,
   ReorderProjectsRequest,
@@ -31,20 +32,39 @@ export function projectRoutes(s: AppServices) {
     .get("/", queryOf(z.object({ archived: z.enum(["true", "false"]).optional() })), (c) =>
       c.json(s.projects.list({ includeArchived: c.req.valid("query").archived === "true" })),
     )
-    .post("/", jsonBody(CreateProjectRequest), async (c) =>
-      c.json(await s.projects.create(c.req.valid("json")), 201),
-    )
+    .post("/", jsonBody(CreateProjectRequest), async (c) => {
+      const created = await s.projects.create(c.req.valid("json"));
+      if (isForgeProject(created.project)) s.github.sync.soon(created.project.id, { now: true });
+      return c.json(created, 201);
+    })
     .put("/order", jsonBody(ReorderProjectsRequest), (c) =>
       c.json({ projects: s.projects.reorder(c.req.valid("json").projectIds) }),
     )
     .get("/:id", (c) => c.json(s.projects.get(c.req.param("id"))))
     .patch("/:id", jsonBody(UpdateProjectRequest), async (c) => {
+      const id = c.req.param("id");
       const patch = c.req.valid("json");
-      // Docker must be there to switch a project to it (checked now, not cached).
-      if (patch.execution) {
-        await s.sandboxes.assertUsable(s.projects.get(c.req.param("id")), patch.execution.backend);
+      let updated: ReturnType<typeof s.projects.get>;
+      if (patch.repoProvider && patch.execution) {
+        // Apply provider selection first so Docker/box validation sees the new repository link.
+        const { execution, ...rest } = patch;
+        const afterProvider = await s.projects.updateWithDetection(id, rest);
+        await s.sandboxes.assertUsable(afterProvider, execution.backend);
+        updated = s.projects.update(id, { execution });
+      } else {
+        // Docker must be there to switch a project to it (checked now, not cached).
+        if (patch.execution) {
+          const current = s.projects.get(id);
+          await s.sandboxes.assertUsable(current, patch.execution.backend);
+        }
+        updated = patch.repoProvider
+          ? await s.projects.updateWithDetection(id, patch)
+          : s.projects.update(id, patch);
       }
-      return c.json(s.projects.update(c.req.param("id"), patch));
+      if (patch.repoProvider && isForgeProject(updated)) {
+        s.github.sync.soon(id, { now: true });
+      }
+      return c.json(updated);
     })
     .get("/:id/commands", queryOf(ProjectCommandsQuery), (c) =>
       c.json<SlashCommandList>(

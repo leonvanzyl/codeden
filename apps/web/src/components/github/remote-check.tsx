@@ -1,4 +1,9 @@
-import type { Project, RefreshProjectResponse } from "@codeden/contracts";
+import {
+  forgeDisplayName,
+  type Project,
+  projectForge,
+  type RefreshProjectResponse,
+} from "@codeden/contracts";
 import { useMutation } from "@tanstack/react-query";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -7,7 +12,10 @@ import { useClient } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const connected = (r: RefreshProjectResponse) =>
-  r.outcome === "github_connected" || r.outcome === "github_changed";
+  r.outcome === "github_connected" ||
+  r.outcome === "github_changed" ||
+  r.outcome === "forge_connected" ||
+  r.outcome === "forge_changed";
 
 /**
  * Detect a project's git checkout and GitHub remote again (§9): for a folder that got `git init`
@@ -81,8 +89,10 @@ export function RemoteWarningBanner({ project }: { project: Project }) {
     onSuccess: () => toast.success(`${project.name} is now a local-only project`),
     onError: (e) => toast.error("Couldn't disconnect GitHub", { description: e.message }),
   });
-  if (project.kind !== "github" || !project.remoteWarning) return null;
-  const { owner, repo } = project.github;
+  const forge = projectForge(project);
+  if (!forge || !project.remoteWarning) return null;
+  const { owner, repo } = forge;
+  const forgeName = forgeDisplayName(forge.providerType);
   const { remoteUrl } = project.remoteWarning;
   return (
     <div
@@ -92,7 +102,7 @@ export function RemoteWarningBanner({ project }: { project: Project }) {
     >
       <AlertTriangle className="mt-0.5 size-4 shrink-0 text-status-waiting" />
       <div className="min-w-0 flex-1 space-y-1">
-        <p className="text-[13px] font-medium">The GitHub remote is missing</p>
+        <p className="text-[13px] font-medium">The {forgeName} remote is missing</p>
         <p className="text-xs leading-relaxed text-muted-foreground">
           {remoteUrl ? (
             <>
@@ -101,7 +111,7 @@ export function RemoteWarningBanner({ project }: { project: Project }) {
             </>
           ) : (
             <>
-              This folder has no GitHub <code className="font-mono">origin</code> any more
+              This folder has no {forgeName} <code className="font-mono">origin</code> any more
             </>
           )}
           , so CodeDen still uses {owner}/{repo} for issues and pull requests. Restore the remote

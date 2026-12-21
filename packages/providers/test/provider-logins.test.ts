@@ -285,4 +285,21 @@ describe("provider config that holds no login stays readable", () => {
     }
     expect(classifyRead("~/.claude/settings.json", posix)).toEqual({ risky: false });
   });
+
+  it("protects Gitea tea CLI config.yml while leaving gh config.yml readable", () => {
+    for (const command of [
+      "cat ~/.config/tea/config.yml",
+      "cat ~/.config/tea/config.yaml",
+      "cat ~/.config/tea/*",
+      "cat ~/.config/tea/config.*",
+    ]) {
+      expect(classifyCommand(command, posix), command).toMatchObject({
+        risky: true,
+        action: "secrets",
+        always: true,
+      });
+    }
+    expect(classifyCommand("cat ~/.config/gh/config.yml", posix)).toEqual({ risky: false });
+    expect(classifyCommand("cat ~/.config/gh/config.*", posix)).toEqual({ risky: false });
+  });
 });

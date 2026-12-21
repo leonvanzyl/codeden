@@ -46,7 +46,9 @@ export function SecretField({
         description:
           status.data?.backend === "memory"
             ? "No OS keychain is available, so it lasts until the server restarts."
-            : "Stored in the OS keychain.",
+            : status.data?.backend === "file"
+              ? "No OS keychain is available, so it was saved in <home>/secrets.json (0600, plaintext)."
+              : "Stored in the OS keychain.",
       });
     },
     onError: (e) => toast.error(`${label} not saved`, { description: e.message }),
@@ -66,7 +68,15 @@ export function SecretField({
         aria-label={label}
         value={value}
         onChange={(e) => setValue(e.target.value)}
-        placeholder={isSet ? "•••••••• stored in keychain" : "Paste key"}
+        placeholder={
+          isSet
+            ? status.data?.backend === "file"
+              ? "•••••••• stored in secrets.json (0600)"
+              : status.data?.backend === "memory"
+                ? "•••••••• stored in memory"
+                : "•••••••• stored in keychain"
+            : "Paste key"
+        }
         className="h-8 font-mono text-xs"
       />
       <Button

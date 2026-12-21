@@ -1,6 +1,9 @@
 import {
   ArchiveSessionResponse,
   ConflictRecord,
+  ForgeConnection,
+  ForgeProviderSummary,
+  ForgeProvidersResponse,
   GithubConnection,
   GithubIssue,
   GithubIssueDetails,
@@ -22,7 +25,12 @@ import {
   TriageIssueResult,
 } from "@codeden/contracts";
 import type { CodeDenClient } from "./client";
-import type { GithubApi, OrchestrationApi, OrchestrationRole } from "./feature-apis";
+import type {
+  GithubApi,
+  OrchestrationApi,
+  OrchestrationRole,
+  RepoProvidersApi,
+} from "./feature-apis";
 import type { Fetcher } from "./http";
 import { qs } from "./http-features";
 
@@ -75,6 +83,24 @@ export function httpGithubApi(http: Fetcher): GithubApi {
     session: (id) => get(`/sessions/${enc(id)}/github`, (v) => SessionGithubResponse.parse(v)),
     triage: (id, number, req) =>
       post(`${project(id)}/issues/${number}/triage`, req, (v) => TriageIssueResult.parse(v)),
+  };
+}
+
+/** `/api/repo-providers`: built-in GitHub + configured Gitea providers (§9). */
+export function httpRepoProvidersApi(http: Fetcher): RepoProvidersApi {
+  const { get, post, call } = http;
+  return {
+    list: (check = false) =>
+      get(`/repo-providers${qs(check ? { check: "true" } : {})}`, (v) =>
+        ForgeProvidersResponse.parse(v),
+      ),
+    create: (req) => post("/repo-providers", req, (v) => ForgeProviderSummary.parse(v)),
+    update: (id, req) =>
+      call("PATCH", `/repo-providers/${enc(id)}`, req, (v) => ForgeProviderSummary.parse(v)),
+    remove: async (id) => {
+      await call("DELETE", `/repo-providers/${enc(id)}`, undefined, () => undefined);
+    },
+    test: (id) => post(`/repo-providers/${enc(id)}/test`, {}, (v) => ForgeConnection.parse(v)),
   };
 }
 

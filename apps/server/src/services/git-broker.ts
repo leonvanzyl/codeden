@@ -1,6 +1,14 @@
-import type { GitCredential, Project } from "@codeden/contracts";
+import {
+  DEFAULT_GITHUB_PROVIDER_ID,
+  type ForgeProviderConfig,
+  forgeCloneUrl,
+  forgeCredentialScope,
+  GitCredential,
+  type Project,
+  projectForge,
+} from "@codeden/contracts";
 import type { Exec } from "./exec";
-import { parseGitHubRemote } from "./projects/detect";
+import { parseForgeRemote, parseGitHubRemote } from "./projects/detect";
 import { isRemoteRunner, type RunnerPort } from "./runner-port";
 
 /**
@@ -24,9 +32,15 @@ export interface GitBrokerDeps {
   exec: Exec;
   /** The user's GitHub token (`GithubAuth`), or null when GitHub isn't connected. */
   token: () => Promise<string | null>;
+  /** Optional configured repo providers (`Settings.repoProviders`) for Gitea brokering. */
+  providers?: () => ForgeProviderConfig[];
+  /** Optional per-provider token lookup (falls back to `token()` for GitHub). */
+  tokenForProvider?: (providerId: string) => Promise<string | null>;
+  /** Optional authenticated login lookup for providers that verify HTTP Basic username (e.g. Gitea). */
+  usernameForProvider?: (providerId: string) => Promise<string | null>;
 }
 
-/** The only host the GitHub token is sent for. */
+/** The only host the built-in GitHub token is sent for. */
 const GITHUB_HOST = "github.com";
 
 /** The https URL of a GitHub repository, which the brokered token works with. */
@@ -48,8 +62,8 @@ function withoutUserInfo(url: string): string {
 }
 
 /**
- * True when the token may go with an operation on `remoteUrl`: https to github.com itself, on
- * the default port, with no credentials of its own in the URL.
+ * True when the built-in GitHub token may go with an operation on `remoteUrl`: https to
+ * github.com itself, on the default port, with no credentials of its own in the URL.
  */
 export function isGitHubHttpsRemote(remoteUrl: string): boolean {
   try {
@@ -66,29 +80,78 @@ export function isGitHubHttpsRemote(remoteUrl: string): boolean {
   }
 }
 
+/** Match an HTTP(S) remote URL (without embedded userinfo) to a configured Gitea provider. */
+function matchConfiguredHttpProvider(
+  remoteUrl: string,
+  providers: readonly ForgeProviderConfig[],
+): ForgeProviderConfig | null {
+  let url: URL;
+  try {
+    url = new URL(remoteUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (url.username !== "" || url.password !== "") return null;
+  for (const provider of providers) {
+    try {
+      const base = new URL(provider.baseUrl);
+      if (base.origin.toLowerCase() !== url.origin.toLowerCase()) continue;
+      const prefix = base.pathname.replace(/\/+$/, "");
+      if (!prefix || url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)) {
+        return provider;
+      }
+    } catch {}
+  }
+  return null;
+}
+
 export function createGitBroker(deps: GitBrokerDeps): GitBroker {
+  const providers = () => deps.providers?.() ?? [];
   const broker: GitBroker = {
     async cloneUrl(project) {
-      // A GitHub project clones over https, so the brokered token works whatever its remote is
-      // locally (ssh, scp-style).
-      if (project.kind === "github") {
-        return githubCloneUrl(project.github.owner, project.github.repo);
-      }
+      // A forge project clones over its provider's HTTP(S) base URL so the brokered token works
+      // whatever its remote is locally (ssh, scp-style).
+      const forge = projectForge(project);
+      if (forge) return forgeCloneUrl(forge);
       const result = await deps.exec("git", ["-C", project.path, "remote", "get-url", "origin"], {
         timeoutMs: 10_000,
       });
       const origin = result.code === 0 ? result.stdout.trim() : "";
       if (!origin) return null;
+      const matched = parseForgeRemote(origin, providers());
+      if (matched) {
+        return forgeCloneUrl({
+          baseUrl: matched.provider.baseUrl,
+          owner: matched.owner,
+          repo: matched.repo,
+        });
+      }
       const github = parseGitHubRemote(origin);
       return github ? githubCloneUrl(github.owner, github.repo) : withoutUserInfo(origin);
     },
     async credentialFor(runner, remoteUrl) {
-      if (!isRemoteRunner(runner) || !remoteUrl || !isGitHubHttpsRemote(remoteUrl)) {
-        return undefined;
+      if (!isRemoteRunner(runner) || !remoteUrl) return undefined;
+      if (isGitHubHttpsRemote(remoteUrl)) {
+        const token = deps.tokenForProvider
+          ? await deps.tokenForProvider(DEFAULT_GITHUB_PROVIDER_ID)
+          : await deps.token();
+        const scope = `https://${GITHUB_HOST}`;
+        return token ? { scope, username: "x-access-token", password: token } : undefined;
       }
-      const token = await deps.token();
-      const scope = `https://${GITHUB_HOST}`;
-      return token ? { scope, username: "x-access-token", password: token } : undefined;
+      const provider = matchConfiguredHttpProvider(remoteUrl, providers());
+      if (!provider || !deps.tokenForProvider) return undefined;
+      const scope = forgeCredentialScope(provider.baseUrl);
+      if (!scope) return undefined;
+      const token = await deps.tokenForProvider(provider.id);
+      if (!token) return undefined;
+      const login = (await deps.usernameForProvider?.(provider.id).catch(() => null))?.trim();
+      const parsed = GitCredential.safeParse(
+        login
+          ? { scope, username: login, password: token }
+          : { scope, username: token, password: "x-oauth-basic" },
+      );
+      return parsed.success ? parsed.data : undefined;
     },
     async credentialForProject(runner, project) {
       if (!isRemoteRunner(runner) || !project) return undefined;

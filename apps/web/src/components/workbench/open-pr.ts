@@ -1,4 +1,4 @@
-import type { GitHubPrRef, QueuedMessage } from "@codeden/contracts";
+import { type GitHubPrRef, isForgeProject, type QueuedMessage } from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
@@ -29,7 +29,7 @@ export function usePullRequestOffer(sessionId: string): PullRequestOffer {
   const { data } = useQuery({
     queryKey: ["github", "session", sessionId],
     queryFn: () => client.github.session(sessionId),
-    enabled: project?.kind === "github" && session?.role === "agent",
+    enabled: Boolean(project && isForgeProject(project) && session?.role === "agent"),
     refetchInterval: 30_000,
   });
   const pr: GitHubPrRef | null = data?.pr

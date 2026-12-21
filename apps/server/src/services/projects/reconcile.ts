@@ -1,8 +1,14 @@
-import type {
-  GitHubRepo,
-  Project,
-  ProjectDetection,
-  ProjectRefreshOutcome,
+import {
+  DEFAULT_GITHUB_BASE_URL,
+  DEFAULT_GITHUB_PROVIDER_ID,
+  type ForgeRepo,
+  forgeDisplayName,
+  type GitHubRepo,
+  type Project,
+  type ProjectDetection,
+  type ProjectRefreshOutcome,
+  projectForge,
+  sameForgeBaseUrl,
 } from "@codeden/contracts";
 
 /** The result of applying a fresh detection to a stored project. */
@@ -36,6 +42,57 @@ export function sameGithubRepo(
   );
 }
 
+/** Same repository on the same configured forge provider. */
+export function sameForgeRepo(a: ForgeRepo, b: ForgeRepo): boolean {
+  return (
+    a.providerId === b.providerId &&
+    a.providerType === b.providerType &&
+    sameForgeBaseUrl(a.baseUrl, b.baseUrl) &&
+    sameGithubRepo(a, b)
+  );
+}
+
+function detectedForgeOf(detected: ProjectDetection): ForgeRepo | null {
+  if (detected.forge !== undefined) return detected.forge;
+  if (!detected.github) return null;
+  return {
+    providerId: DEFAULT_GITHUB_PROVIDER_ID,
+    providerType: "github",
+    baseUrl: DEFAULT_GITHUB_BASE_URL,
+    owner: detected.github.owner,
+    repo: detected.github.repo,
+    remoteUrl: detected.github.remoteUrl,
+    defaultBranch: detected.github.defaultBranch,
+    manual: false,
+  };
+}
+
+/** Attach a `ForgeRepo` to a project's base fields, setting `kind` and legacy `github` field. */
+export function withForge(project: Project, forge: ForgeRepo): Project {
+  const { remoteWarning: _warning, forgeMode: _mode, ...rest } = project;
+  const clean = { ...rest } as Record<string, unknown>;
+  delete clean.github;
+  delete clean.forge;
+  if (forge.providerType === "github") {
+    return {
+      ...(clean as Omit<Extract<Project, { kind: "github" }>, "kind" | "github" | "forge">),
+      kind: "github",
+      github: {
+        owner: forge.owner,
+        repo: forge.repo,
+        remoteUrl: forge.remoteUrl,
+        defaultBranch: forge.defaultBranch,
+      },
+      ...(forge.manual || forge.providerId !== DEFAULT_GITHUB_PROVIDER_ID ? { forge } : {}),
+    };
+  }
+  return {
+    ...(clean as Omit<Extract<Project, { kind: "gitea" }>, "kind" | "forge">),
+    kind: "gitea",
+    forge,
+  };
+}
+
 const keeping =
   (project: Project) =>
   (outcome: ProjectRefreshOutcome, message: string): Reconciled => ({
@@ -48,11 +105,14 @@ const keeping =
 /**
  * Apply what re-detecting a project's folder found (§9). Pure: the caller appends the event.
  *
- * - local → GitHub: a GitHub `origin` upgrades the project to `kind: "github"`.
+ * - local → forge (when `forgeMode !== "local"`): a matching GitHub or Gitea `origin` upgrades
+ *   the project to `kind: "github" | "gitea"`.
+ * - pinned forge (`forge.manual`): keeps the user's chosen provider/repo even when `origin`
+ *   differs (e.g. a custom SSH alias).
  * - not a git checkout → checkout: the default branch is recorded, so worktrees work.
- * - another GitHub repository (or URL) on `origin`: the coordinates follow it.
- * - a GitHub project without a GitHub `origin`: never downgraded; a `remoteWarning` is set and
- *   the user decides (restore the remote, or disconnect GitHub).
+ * - another forge repository (or URL) on `origin`: the coordinates follow it.
+ * - a forge project without a matching `origin`: never downgraded; a `remoteWarning` is set and
+ *   the user decides (restore the remote, or disconnect / switch to local-only).
  * - `isGitRepo` follows the folder, so its new sessions get worktrees or run in place. A `.git`
  *   that git couldn't read changes nothing.
  */
@@ -88,7 +148,7 @@ export function reconcileProject(
   };
 }
 
-/** The kind, GitHub coordinates and default branch, from a detection of the project's own folder. */
+/** The kind, forge coordinates and default branch, from a detection of the project's own folder. */
 function reconcileRemote(
   project: Project,
   detected: ProjectDetection,
@@ -102,70 +162,112 @@ function reconcileRemote(
     message,
   });
 
-  const gh = detected.github;
-  if (project.kind === "github") {
-    const { remoteWarning, ...current } = project;
-    if (!gh) {
+  const currentForge = projectForge(project);
+  const detectedForge = detectedForgeOf(detected);
+
+  // User pinned a specific repo provider for this project: never overwrite or warn on mismatch.
+  if (currentForge?.manual) {
+    if (project.defaultBranch === null && detected.defaultBranch) {
+      return update(
+        { ...project, defaultBranch: detected.defaultBranch },
+        "git_detected",
+        `Pinned to ${label(currentForge)} (${forgeDisplayName(currentForge.providerType)})`,
+      );
+    }
+    return keep(
+      "unchanged",
+      `Pinned to ${label(currentForge)} (${forgeDisplayName(currentForge.providerType)})`,
+    );
+  }
+
+  if (currentForge) {
+    const forgeName = forgeDisplayName(currentForge.providerType);
+    const missingCode =
+      currentForge.providerType === "github" ? "github_remote_missing" : "forge_remote_missing";
+    if (!detectedForge) {
       const remoteUrl = detected.isGitRepo ? detected.remoteUrl : null;
       const message = remoteUrl
-        ? `origin now points to ${remoteUrl}, not GitHub; GitHub features still use ${label(project.github)}`
-        : `This folder has no GitHub remote on origin any more; GitHub features still use ${label(project.github)}`;
-      if (remoteWarning && remoteWarning.remoteUrl === remoteUrl) {
-        return keep("github_remote_missing", message);
+        ? `origin now points to ${remoteUrl}, not ${forgeName}; ${forgeName} features still use ${label(currentForge)}`
+        : `This folder has no ${forgeName} remote on origin any more; ${forgeName} features still use ${label(currentForge)}`;
+      if (project.remoteWarning && project.remoteWarning.remoteUrl === remoteUrl) {
+        return keep(missingCode, message);
       }
       return update(
         {
           ...project,
-          remoteWarning: { code: "github_remote_missing", remoteUrl, detectedAt: facts.now },
+          remoteWarning: { code: missingCode, remoteUrl, detectedAt: facts.now },
         },
-        "github_remote_missing",
+        missingCode,
         message,
       );
     }
-    if (!sameGithubRepo(project.github, gh)) {
+    if (!sameForgeRepo(currentForge, detectedForge)) {
+      const outcome: ProjectRefreshOutcome =
+        currentForge.providerType === "github" && detectedForge.providerType === "github"
+          ? "github_changed"
+          : "forge_changed";
       return update(
-        { ...current, github: gh },
-        "github_changed",
-        `Now connected to ${label(gh)} (was ${label(project.github)})`,
+        withForge(project, detectedForge),
+        outcome,
+        `Now connected to ${label(detectedForge)} (was ${label(currentForge)})`,
       );
     }
-    if (project.github.remoteUrl !== gh.remoteUrl) {
+    if (currentForge.remoteUrl !== detectedForge.remoteUrl) {
       // Same repository, new URL (https ↔ ssh, a rename's new casing): keep the default branch.
-      const github = { ...project.github, owner: gh.owner, repo: gh.repo, remoteUrl: gh.remoteUrl };
+      const updatedForge: ForgeRepo = {
+        ...currentForge,
+        owner: detectedForge.owner,
+        repo: detectedForge.repo,
+        remoteUrl: detectedForge.remoteUrl,
+      };
+      const outcome: ProjectRefreshOutcome =
+        updatedForge.providerType === "github" ? "github_changed" : "forge_changed";
       return update(
-        { ...current, github },
-        "github_changed",
-        `Updated the remote of ${label(gh)} to ${gh.remoteUrl}`,
+        withForge(project, updatedForge),
+        outcome,
+        `Updated the remote of ${label(updatedForge)} to ${updatedForge.remoteUrl}`,
       );
     }
-    if (remoteWarning) {
-      return update(current, "github_connected", `Connected to ${label(project.github)} again`);
+    if (project.remoteWarning) {
+      const { remoteWarning: _warning, ...cleared } = project;
+      const outcome: ProjectRefreshOutcome =
+        currentForge.providerType === "github" ? "github_connected" : "forge_connected";
+      return update(cleared as Project, outcome, `Connected to ${label(currentForge)} again`);
     }
-    return keep("unchanged", `Connected to ${label(project.github)}`);
+    return keep("unchanged", `Connected to ${label(currentForge)}`);
   }
 
-  if (gh) {
-    return update(
-      {
-        ...project,
-        kind: "github",
-        github: gh,
-        defaultBranch: project.defaultBranch ?? gh.defaultBranch,
-      },
-      "github_connected",
-      `Connected to ${label(gh)}`,
+  // User explicitly chose Local-only: do not auto-upgrade to a forge.
+  if (project.forgeMode === "local") {
+    if (project.defaultBranch === null && detected.defaultBranch) {
+      return update(
+        { ...project, defaultBranch: detected.defaultBranch },
+        "git_detected",
+        `Found a git repository on ${detected.defaultBranch} (set to local-only)`,
+      );
+    }
+    return keep("unchanged", "Project is set to local-only");
+  }
+
+  if (detectedForge) {
+    const next = withForge(
+      { ...project, defaultBranch: project.defaultBranch ?? detectedForge.defaultBranch },
+      detectedForge,
     );
+    const outcome: ProjectRefreshOutcome =
+      detectedForge.providerType === "github" ? "github_connected" : "forge_connected";
+    return update(next, outcome, `Connected to ${label(detectedForge)}`);
   }
   if (!detected.isGitRepo) {
-    return keep("unchanged", "Not a git repository yet, so there is no GitHub remote");
+    return keep("unchanged", "Not a git repository yet, so there is no forge remote");
   }
-  const elsewhere = detected.remoteUrl ? ` (origin is ${detected.remoteUrl}, not GitHub)` : "";
+  const elsewhere = detected.remoteUrl ? ` (origin is ${detected.remoteUrl})` : "";
   if (project.defaultBranch === null && detected.defaultBranch) {
     return update(
       { ...project, defaultBranch: detected.defaultBranch },
       "git_detected",
-      `Found a git repository on ${detected.defaultBranch}; still no GitHub remote on origin${elsewhere}`,
+      `Found a git repository on ${detected.defaultBranch}; still no matching repo provider remote on origin${elsewhere}`,
     );
   }
-  return keep("unchanged", `Still no GitHub remote on origin${elsewhere}`);
+  return keep("unchanged", `Still no matching repo provider remote on origin${elsewhere}`);
 }

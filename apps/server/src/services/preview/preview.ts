@@ -1,8 +1,10 @@
 import {
   type FactoryPreview,
   isFactoryMode,
+  isForgeProject,
   type PreviewAction,
   type Project,
+  projectForge,
 } from "@codeden/contracts";
 import { conflict, errorMessage } from "../errors";
 import type { ProjectService } from "../projects/project-service";
@@ -13,8 +15,7 @@ import { listening, localUrl, PreviewProcess } from "./process";
 function initial(project: Project): FactoryPreview {
   return {
     phase: "idle",
-    branch:
-      project.kind === "github" ? project.github.defaultBranch : (project.defaultBranch ?? "main"),
+    branch: projectForge(project)?.defaultBranch ?? project.defaultBranch ?? "main",
     sha: null,
     syncedAt: null,
     localNote: null,
@@ -126,7 +127,7 @@ class Preview {
       this.approved &&
       (project.archivedAt ||
         !isFactoryMode(project.autonomyMode) ||
-        project.kind !== "github" ||
+        !isForgeProject(project) ||
         project.remoteWarning)
     )
       return this.stop();

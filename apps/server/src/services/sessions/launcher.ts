@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
+  isForgeProject,
   type McpServerConfig,
   type Project,
   type Session,
@@ -716,10 +717,9 @@ export class SessionLauncher {
         ? `codeden/${slugWords(session.title ?? session.purpose, 5, 40)}-${session.id.slice(0, 4)}`
         : undefined);
     const baseRef = req.baseRef ?? project.defaultBranch ?? undefined;
-    // A new worktree of a GitHub project starts from the freshly fetched default branch when the
+    // A new worktree of a forge project starts from the freshly fetched default branch when the
     // local one is merely behind (§9); the pull request still targets the default branch.
-    const fetch =
-      req.fetch ?? (project.kind === "github" && req.mode === "worktree" && !req.baseRef);
+    const fetch = req.fetch ?? (isForgeProject(project) && req.mode === "worktree" && !req.baseRef);
     try {
       const result = await runner.request(
         {

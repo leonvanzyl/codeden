@@ -190,6 +190,29 @@ export const WorkspaceFsCommandResults = {
 };
 
 /**
+ * True when an `http://` host is local or on a private network (loopback, RFC1918, Tailscale
+ * CGNAT, single-label container/LAN name, `.local`/`.lan`/`.internal`), so plaintext git
+ * credentials are never sent over `http://` to public hosts like `github.com`.
+ */
+function isLocalOrPrivateHost(host: string): boolean {
+  const lower = host.toLowerCase();
+  if (lower.startsWith("[") && lower.endsWith("]")) {
+    const inner = lower.slice(1, -1);
+    return inner === "::1" || /^f[cd][0-9a-f]{2}:/.test(inner) || /^fe[89ab][0-9a-f]:/.test(inner);
+  }
+  if (lower === "localhost" || lower === "host.docker.internal") return true;
+  if (!lower.includes(".") || /\.(local|lan|internal|home|arpa)$/i.test(lower)) return true;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(lower);
+  if (!ipv4) return false;
+  const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+  if (a === 127 || a === 10) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
+/**
  * A git credential the server brokers for one git operation (`docs/remote-runners.md` §9.2,
  * option A): a sandbox runner gets it with the command that needs it (`workspace.prepare` with
  * `clone` or `fetch`, `git.push`) and hands it to that one git process. It is never stored
@@ -197,11 +220,25 @@ export const WorkspaceFsCommandResults = {
  */
 export const GitCredential = z.object({
   /**
-   * The https origin it was brokered for (`https://github.com`): git hands it only to requests
-   * for that scheme and host, so a remote, push URL or `insteadOf` rewritten to point elsewhere
+   * The origin it was brokered for (`https://github.com`, or `http://` for a local/private
+   * self-hosted forge such as `http://localhost:3000`): git hands it only to requests for that
+   * scheme, host and port, so a remote, push URL or `insteadOf` rewritten to point elsewhere
    * gets nothing.
    */
-  scope: z.string().regex(/^https:\/\/[a-z0-9.-]+(:\d{1,5})?$/i),
+  scope: z
+    .string()
+    .regex(/^https?:\/\/(?:\[[0-9a-f:]+\]|[a-z0-9.-]+)(:\d{1,5})?$/i)
+    .refine(
+      (scope) => {
+        if (scope.toLowerCase().startsWith("https://")) return true;
+        const afterScheme = scope.slice("http://".length);
+        const host = afterScheme.startsWith("[")
+          ? afterScheme.slice(0, afterScheme.indexOf("]") + 1)
+          : (afterScheme.split(":")[0] ?? "");
+        return isLocalOrPrivateHost(host);
+      },
+      { message: "Plaintext http:// credential scope is only allowed for local or private hosts" },
+    ),
   username: z.string().min(1).max(200),
   password: z.string().min(1).max(4096),
 });

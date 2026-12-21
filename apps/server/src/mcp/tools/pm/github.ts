@@ -1,13 +1,15 @@
 import { z } from "zod";
+import { markAgentCreatedIssueBody } from "../../../services/github/issues";
 import { defineTool } from "../../define";
 import { inGithubProject } from "../github/available";
 import { githubProject } from "../shared/helpers";
 
-/** `list_issues` (§8.3). */
+/** `list_issues` (§8.3, §9). */
 export const listIssues = defineTool({
   name: "list_issues",
-  description: "List this project's GitHub issues (open by default), optionally by label.",
-  roles: ["pm"],
+  description:
+    "List this project's issues (open by default), optionally filtered by label. Works on both GitHub and Gitea.",
+  roles: ["pm", "agent"],
   scope: "project",
   isAvailable: inGithubProject,
   input: z.object({
@@ -24,11 +26,12 @@ export const listIssues = defineTool({
   },
 });
 
-/** `get_issue` (§8.3). */
+/** `get_issue` (§8.3, §9). */
 export const getIssue = defineTool({
   name: "get_issue",
-  description: "One GitHub issue of this project with its body and comments.",
-  roles: ["pm"],
+  description:
+    "Read one issue of this project with its body and recent comments. Works on both GitHub and Gitea.",
+  roles: ["pm", "agent"],
   scope: "project",
   isAvailable: inGithubProject,
   input: z.object({ number: z.int().positive() }),
@@ -56,12 +59,12 @@ export const triageIssue = defineTool({
     services.orchestration.github.triageIssue(githubProject(services, projectId), number, triage),
 });
 
-/** `create_issue` (§8.3). */
+/** `create_issue` (§8.3, §9). */
 export const createIssue = defineTool({
   name: "create_issue",
   description:
-    "Create a GitHub issue in this project (for planned work: include a work key and acceptance criteria in the body).",
-  roles: ["pm"],
+    "Create an issue in this project (include a work key and acceptance criteria in the body when planning work). Works on both GitHub and Gitea.",
+  roles: ["pm", "agent"],
   scope: "project",
   isAvailable: inGithubProject,
   input: z.object({
@@ -69,6 +72,9 @@ export const createIssue = defineTool({
     body: z.string().max(60_000),
     labels: z.array(z.string()).optional(),
   }),
-  handler: async (issue, { services, projectId }) =>
-    services.orchestration.github.createIssue(githubProject(services, projectId), issue),
+  handler: async (issue, { services, projectId, role }) =>
+    services.orchestration.github.createIssue(
+      githubProject(services, projectId),
+      role === "agent" ? { ...issue, body: markAgentCreatedIssueBody(issue.body) } : issue,
+    ),
 });

@@ -1,14 +1,15 @@
-import type {
-  BillingMode,
-  FactoryBudgetReset,
-  FactoryItem,
-  FactoryLimits,
-  FactoryLoop,
-  GitHubIssueRef,
-  GitHubPrRef,
-  InboxItem,
-  ParsedVision,
-  Project,
+import {
+  type BillingMode,
+  type FactoryBudgetReset,
+  type FactoryItem,
+  type FactoryLimits,
+  type FactoryLoop,
+  type GitHubIssueRef,
+  type GitHubPrRef,
+  type InboxItem,
+  type ParsedVision,
+  type Project,
+  projectForge,
 } from "@codeden/contracts";
 import type { SettingsStore } from "../../settings-store";
 import type { Exec } from "../exec";
@@ -90,9 +91,7 @@ export interface FactoryContext {
 
 /** The branch factory PRs target. */
 export function baseBranchOf(project: Project): string {
-  return project.kind === "github"
-    ? project.github.defaultBranch
-    : (project.defaultBranch ?? "main");
+  return projectForge(project)?.defaultBranch ?? project.defaultBranch ?? "main";
 }
 
 /** The vision text and its parsed form ("" and empty when the file is missing). */

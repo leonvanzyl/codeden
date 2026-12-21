@@ -89,10 +89,14 @@ export class ProjectRedetector {
     const run = this.deps.projects
       .refresh(projectId)
       .then((result) => {
-        const github = result.outcome === "github_connected" || result.outcome === "github_changed";
+        const forgeChanged =
+          result.outcome === "github_connected" ||
+          result.outcome === "github_changed" ||
+          result.outcome === "forge_connected" ||
+          result.outcome === "forge_changed";
         if (result.changed) {
           this.deps.log?.(`projects: ${result.project.name}: ${result.message}`);
-          if (github) this.deps.onGithubChanged?.(projectId);
+          if (forgeChanged) this.deps.onGithubChanged?.(projectId);
         }
         return result;
       })

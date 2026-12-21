@@ -2,9 +2,14 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { isFactoryMode, type Project } from "@codeden/contracts";
+import {
+  type ForgeProviderConfig,
+  isFactoryMode,
+  type Project,
+  projectForge,
+} from "@codeden/contracts";
 import { type Exec, runTool } from "../exec";
-import { parseGitHubRemote } from "../projects/detect";
+import { parseForgeRemote, parseGitHubRemote } from "../projects/detect";
 
 export function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -25,6 +30,7 @@ export class Checkout {
   constructor(
     readonly home: string,
     private readonly exec: Exec = runTool,
+    private readonly providers?: () => ForgeProviderConfig[],
   ) {}
   private async git(cwd: string, ...args: string[]) {
     const result = await this.exec(
@@ -47,22 +53,40 @@ export class Checkout {
     return result.stdout.trim();
   }
   async fetch(project: Project) {
+    const forge = projectForge(project);
     if (
-      project.kind !== "github" ||
+      !forge ||
       !isFactoryMode(project.autonomyMode) ||
       project.archivedAt ||
       project.remoteWarning
     )
-      throw new Error("Connect this factory to its GitHub repository first.");
-    const { owner, repo, defaultBranch: branch } = project.github;
+      throw new Error("Connect this factory to its repository first.");
+    const { owner, repo, defaultBranch: branch } = forge;
     const cwd = project.path;
-    const gh = parseGitHubRemote(await this.git(cwd, "remote", "get-url", "origin"));
-    if (
-      !gh ||
-      gh.owner.toLowerCase() !== owner.toLowerCase() ||
-      gh.repo.toLowerCase() !== repo.toLowerCase()
-    )
-      throw new Error("The project origin no longer matches this GitHub repository.");
+    if (!forge.manual) {
+      const originUrl = await this.git(cwd, "remote", "get-url", "origin");
+      let parsed: { owner: string; repo: string } | null;
+      if (forge.providerType === "github") {
+        parsed = parseGitHubRemote(originUrl);
+      } else {
+        const provider = this.providers?.().find((p) => p.id === forge.providerId) ?? {
+          id: forge.providerId,
+          name: forge.providerId,
+          type: "gitea" as const,
+          baseUrl: forge.baseUrl,
+          sshHost: null,
+          teaLogin: null,
+        };
+        const matched = parseForgeRemote(originUrl, [provider]);
+        parsed = matched && matched.provider.id === forge.providerId ? matched : null;
+      }
+      if (
+        !parsed ||
+        parsed.owner.toLowerCase() !== owner.toLowerCase() ||
+        parsed.repo.toLowerCase() !== repo.toLowerCase()
+      )
+        throw new Error("The project origin no longer matches this repository.");
+    }
     await this.git(cwd, "check-ref-format", "--branch", branch);
     const ref = `refs/remotes/origin/${branch}`;
     await this.git(

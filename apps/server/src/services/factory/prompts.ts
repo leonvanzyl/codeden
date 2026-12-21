@@ -301,7 +301,7 @@ export function reviewerPrompt(
   const pr = item.pr ? `#${item.pr.number} (${item.pr.url})` : "the pull request";
   const read = localBase
     ? `You are in the author's worktree, on the PR branch. Read the change locally and offline: \`git diff ${localBase}...HEAD\`, \`git log --oneline ${localBase}..HEAD\`, and the code around it; run the tests. Do not use the network for git or GitHub (no \`gh\`, no fetch); installing the project's dependencies is fine. Do not modify tracked files, commit or push.`
-    : `Read the change (for example \`gh pr diff ${item.pr?.number ?? ""}\` and \`gh pr view ${item.pr?.number ?? ""}\`; \`gh pr checks ${item.pr?.number ?? ""}\` shows CI on its head), and the code around it. Do not modify tracked files, commit, push or comment on GitHub.`;
+    : `Read the change with \`get_pr_status\` (and \`git diff\` / \`gh pr diff ${item.pr?.number ?? ""}\` on GitHub), and the code around it. Do not modify tracked files, commit, push or comment on the pull request.`;
   const type = item.type ?? "feature";
   return [
     `You are the independent reviewer of pull request ${pr}: **${item.title}** (${type} pipeline). Another agent wrote it. ${autoMerge ? "CodeDen merges it automatically only if you approve and every other merge check passes." : "If you approve and every merge check passes, it goes to a person to merge."}`,
@@ -348,6 +348,9 @@ export function fixPrompt(
       ? `It also has merge conflicts with \`${conflictsWith}\`: rebase onto the latest \`origin/${conflictsWith}\` first and resolve them, keeping both sides' intent.`
       : "",
     "",
+    failed.some((c) => c.name === "ci")
+      ? "For CI failures, inspect step statuses and execution logs with `get_ci_run` and `get_ci_logs` (plus `download_ci_artifact` or `rerun_ci_run` if needed)."
+      : "",
     "Fix these in the same branch, run the tests, commit and push (call `create_pull_request` again to update the PR), attach fresh test output with `attach_evidence`, then call `finish`.",
   ]
     .filter((l) => l !== "")

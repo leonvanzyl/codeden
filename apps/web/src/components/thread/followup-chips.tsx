@@ -1,4 +1,4 @@
-import type { FollowupSuggestion, Session } from "@codeden/contracts";
+import { type FollowupSuggestion, isForgeProject, type Session } from "@codeden/contracts";
 import { useMutation } from "@tanstack/react-query";
 import { ChevronDown, CircleDot, ListPlus, Sparkles, X } from "lucide-react";
 import { memo } from "react";
@@ -39,10 +39,10 @@ export const FollowupChips = memo(function FollowupChips({
 }) {
   const client = useClient();
   const sendOnClick = useSnapshotData((s) => s.settings.followups.sendOnClick, false);
-  const github = useSnapshotData(
-    (s) => s.projects.find((p) => p.id === session.projectId)?.kind === "github",
-    false,
-  );
+  const github = useSnapshotData((s) => {
+    const p = s.projects.find((item) => item.id === session.projectId);
+    return p ? isForgeProject(p) : false;
+  }, false);
   const setText = useComposerStore((s) => s.setText);
   const focus = useComposerStore((s) => s.focus);
   const markDone = useFollowupsStore((s) => s.markDone);

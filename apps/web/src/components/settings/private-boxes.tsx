@@ -1,4 +1,4 @@
-import type { BoxAccount } from "@codeden/contracts";
+import { type BoxAccount, isForgeProject } from "@codeden/contracts";
 import { useState } from "react";
 import { toast } from "sonner";
 import { BoxLoginControls } from "@/components/box-login-controls";
@@ -19,7 +19,7 @@ export function PrivateBoxes({
     settings: { worktrees: p },
     update,
   } = useSettings();
-  const projects = useSnapshotData((s) => s.projects, []).filter((a) => a.kind === "github");
+  const projects = useSnapshotData((s) => s.projects, []).filter(isForgeProject);
   const sessions = useSnapshotData((s) => s.sessions, []);
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
@@ -48,7 +48,11 @@ export function PrivateBoxes({
           archived trusted builds return automatically to a separate factory pool that requires
           server credentials. Paused disks may cost money. Turning reuse off keeps existing Boxes.
         </p>
-        {!projects.length && <p>Add a GitHub project to choose where to reuse Boxes.</p>}
+        {!projects.length && (
+          <p>
+            Add a connected repository project (GitHub or Gitea) to choose where to reuse Boxes.
+          </p>
+        )}
         {projects.map((project) => (
           <div className="flex flex-wrap items-center gap-3" key={project.id}>
             <strong className="mr-auto">{project.name}</strong>

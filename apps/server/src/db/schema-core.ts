@@ -3,6 +3,7 @@ import type {
   AutomationRun,
   ErrorInfo,
   FactoryLimits,
+  ForgeRepo,
   ForkOrigin,
   GitHubIssueRef,
   GitHubPrRef,
@@ -56,7 +57,7 @@ export const projects = sqliteTable(
   "projects",
   {
     id: text("id").primaryKey(),
-    kind: text("kind", { enum: ["github", "local"] }).notNull(),
+    kind: text("kind", { enum: ["github", "gitea", "local"] }).notNull(),
     name: text("name").notNull(),
     slug: text("slug").notNull(),
     path: text("path").notNull(),
@@ -84,7 +85,11 @@ export const projects = sqliteTable(
     /** Manual list position (§13); the migration backfills it from the alphabetical order. */
     sortOrder: integer("sort_order").notNull().default(0),
     github: json<GitHubRepo>("github"),
-    /** Set when re-detection found the GitHub remote missing (§9); null when all is well. */
+    /** Forge repository coordinates (GitHub or Gitea, §9); null for local-only projects. */
+    forge: json<ForgeRepo>("forge"),
+    /** When `"local"`, re-detection will not auto-upgrade the project to a forge. */
+    forgeMode: text("forge_mode", { enum: ["auto", "local"] }),
+    /** Set when re-detection found the forge remote missing (§9); null when all is well. */
     remoteWarning: json<ProjectRemoteWarning>("remote_warning"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),

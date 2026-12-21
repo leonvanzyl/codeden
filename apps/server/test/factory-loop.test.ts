@@ -3,7 +3,10 @@ import { join } from "node:path";
 import type { FactoryItem, ReviewVerdictInit } from "@codeden/contracts";
 import { ReviewVerdict } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { createIssue } from "../src/mcp/tools/pm/github";
+import type { AppServices } from "../src/services/container";
 import type { ServiceError } from "../src/services/errors";
+import { CODEDEN_AGENT_ISSUE_MARKER } from "../src/services/github/issues";
 import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
 
 const APPROVE: ReviewVerdictInit = {
@@ -387,5 +390,57 @@ describe("factory loop state machine (§10.1)", () => {
     env.restart();
     await tick();
     expect(item(it1.id).stage).toBe("watching");
+  });
+
+  it("treats agent-filed MCP issues as untrusted in factory intake even when authored by the viewer", async () => {
+    env = createFactoryEnv();
+    await enable();
+    const createdBodies: string[] = [];
+    const fakeServices = {
+      projects: { get: () => env.project },
+      orchestration: {
+        github: {
+          createIssue: async (_project: unknown, req: { title: string; body: string }) => {
+            createdBodies.push(req.body);
+            return env.gh.createIssue(env.project.id, {
+              title: req.title,
+              body: req.body,
+              labels: [],
+            });
+          },
+        },
+      },
+    } as unknown as AppServices;
+    const baseCtx = {
+      services: fakeServices,
+      projectId: env.project.id,
+      sessionId: null,
+      caller: "mcp" as const,
+      signal: new AbortController().signal,
+    };
+
+    // 1. Agent-role create_issue stamps the agent-filed marker; PM-role does not.
+    await createIssue.handler(
+      { title: "Agent-filed suggestion", body: "Opened by an agent" },
+      { ...baseCtx, role: "agent" },
+    );
+    await createIssue.handler(
+      { title: "PM-filed task", body: "Opened by PM" },
+      { ...baseCtx, role: "pm" },
+    );
+    expect(createdBodies[0]).toContain(CODEDEN_AGENT_ISSUE_MARKER);
+    expect(createdBodies[1]).not.toContain(CODEDEN_AGENT_ISSUE_MARKER);
+
+    // 2. Intake puts the agent-filed issue into ignored/untrusted even though author === viewer ("alice"),
+    //    and a second tick must NOT auto-promote it back to candidate.
+    await tick();
+    const agentItem = items().find((i) => i.title === "Agent-filed suggestion");
+    const pmItem = items().find((i) => i.title === "PM-filed task");
+    expect(agentItem).toMatchObject({ stage: "ignored", trust: "untrusted" });
+    expect(pmItem?.trust).toBe("trusted");
+    expect(pmItem?.stage).not.toBe("ignored");
+
+    await tick();
+    expect(item(agentItem?.id as string)).toMatchObject({ stage: "ignored", trust: "untrusted" });
   });
 });

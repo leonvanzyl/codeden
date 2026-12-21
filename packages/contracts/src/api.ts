@@ -16,6 +16,7 @@ import { InboxItem, InboxItemKind, InboxItemStatus } from "./entities/inbox";
 import { GitHubRepo, Project } from "./entities/project";
 import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/session";
 import { ProjectExecutionBackend } from "./execution";
+import { ForgeProviderId, ForgeRepo, ProjectForgeSelection } from "./forge";
 import { UserInput } from "./input";
 import { FollowupsItem } from "./items";
 import { BrokenExecutable, ProjectModels, ProviderInfo, RuntimeResponse } from "./provider";
@@ -44,8 +45,13 @@ export const ProjectSource = z.discriminatedUnion("type", [
   z.object({ type: z.literal("local"), path: z.string().min(1) }),
   z.object({
     type: z.literal("clone"),
-    /** `https://github.com/owner/repo(.git)`, `git@github.com:owner/repo.git`, or `owner/repo`. */
+    /** Full git URL (`https://...`, `http://...`, `git@...`, `ssh://...`) or `owner/repo` shorthand. */
     url: z.string().min(1),
+    /**
+     * Configured repo provider id used when expanding `owner/repo` shorthand (defaults to
+     * `"github"`). Ignored when `url` is already a full git URL.
+     */
+    providerId: ForgeProviderId.optional(),
     /**
      * Exact target folder. When omitted the repo is cloned into `<parentDir>/<repo>`, with
      * `parentDir` defaulting to `~/codeden-projects`.
@@ -63,6 +69,8 @@ export const CreateProjectRequest = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   defaultProvider: ProviderId.nullable().optional(),
   autonomy: AutonomyLevel.nullable().optional(),
+  /** Optional explicit repo provider selection (`auto` by default). */
+  repoProvider: ProjectForgeSelection.optional(),
 });
 export type CreateProjectRequest = z.infer<typeof CreateProjectRequest>;
 
@@ -73,6 +81,8 @@ export const ProjectDetection = z.object({
   gitRoot: z.string().nullable(),
   remoteUrl: z.string().nullable(),
   github: GitHubRepo.nullable(),
+  /** Detected repository on any configured forge (GitHub or Gitea). */
+  forge: ForgeRepo.nullable().optional(),
   defaultBranch: z.string().nullable(),
   currentBranch: z.string().nullable(),
   packageManager: PackageManager.nullable(),
@@ -109,10 +119,12 @@ export const UpdateProjectRequest = z.object({
   /** Run this project's agent sessions with `CI=true`, or not (`Project.agentCiEnv`, §4.2). */
   agentCiEnv: z.boolean().optional(),
   /**
-   * Where new agent sessions run (`Project.execution`). `docker` is refused for a project that
-   * isn't on GitHub and while Docker isn't available, with the reason.
+   * Where new agent sessions run (`Project.execution`). `docker` is refused for a local-only
+   * project and while Docker isn't available, with the reason.
    */
   execution: z.object({ backend: ProjectExecutionBackend }).optional(),
+  /** Select or override the repo provider for this project (`auto`, `local`, or `pinned`). */
+  repoProvider: ProjectForgeSelection.optional(),
 });
 export type UpdateProjectRequest = z.infer<typeof UpdateProjectRequest>;
 
@@ -842,7 +854,7 @@ export const SecretKey = z.enum([
 export type SecretKey = z.infer<typeof SecretKey>;
 
 export const SecretsStatus = z.object({
-  backend: z.enum(["keyring", "memory"]),
+  backend: z.enum(["keyring", "file", "memory"]),
   keys: z.array(z.object({ key: SecretKey, set: z.boolean() })),
 });
 export type SecretsStatus = z.infer<typeof SecretsStatus>;

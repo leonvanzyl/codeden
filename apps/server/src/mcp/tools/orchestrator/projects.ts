@@ -1,4 +1,4 @@
-import { AutonomyLevel, type Project, ProviderId } from "@codeden/contracts";
+import { AutonomyLevel, type Project, ProviderId, projectForge } from "@codeden/contracts";
 import { z } from "zod";
 import { defineTool, ToolError } from "../../define";
 import { projectFor } from "../shared/helpers";
@@ -15,6 +15,7 @@ const describeDefaultProvider = describeProviderParam(
 const ProjectLevel = AutonomyLevel.exclude(["unrestricted"]);
 
 function compactProject(p: Project) {
+  const forge = projectForge(p);
   return {
     id: p.id,
     name: p.name,
@@ -22,7 +23,10 @@ function compactProject(p: Project) {
     path: p.path,
     // False: no worktrees, its sessions run in the project folder (§9).
     isGitRepo: p.isGitRepo,
-    github: p.kind === "github" ? `${p.github.owner}/${p.github.repo}` : null,
+    github: forge ? `${forge.owner}/${forge.repo}` : null,
+    repoProvider: forge
+      ? { id: forge.providerId, type: forge.providerType, baseUrl: forge.baseUrl }
+      : null,
     defaultBranch: p.defaultBranch,
     defaultProvider: p.defaultProvider,
     autonomy: p.autonomy,
