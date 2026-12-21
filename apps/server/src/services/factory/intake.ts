@@ -7,6 +7,7 @@ import type {
   WorkType,
 } from "@codeden/contracts";
 import { errorMessage } from "../errors";
+import { isAgentCreatedIssue } from "../github/issues";
 import { classifyIssue, TYPE_LABEL } from "./classify";
 import type { FactoryContext } from "./context";
 import { issueHeld, itemHeld } from "./hold";
@@ -73,8 +74,9 @@ export async function intakeIssues(
   const trusted = trustedLogins(project.factoryLimits, viewer);
 
   for (const issue of fresh.sort((a, b) => a.number - b.number)) {
-    const ok = isTrustedAuthor(issue.author, trusted);
-    if (!ok && viewer === null) continue;
+    const agentFiled = isAgentCreatedIssue(issue.body);
+    const ok = !agentFiled && isTrustedAuthor(issue.author, trusted);
+    if (!agentFiled && !ok && viewer === null) continue;
     const by = issue.author ? `@${issue.author}` : "an unknown author";
     ctx.store.createItem({
       projectId: project.id,
@@ -86,16 +88,20 @@ export async function intakeIssues(
       trust: ok ? "trusted" : "untrusted",
       author: issue.author,
       issue: { number: issue.number, url: issue.url, title: issue.title },
-      reason: ok ? null : `Opened by ${by}, who is not a trusted author`,
+      reason: ok
+        ? null
+        : agentFiled
+          ? "Opened by an agent session (admit manually before the factory runs on it)"
+          : `Opened by ${by}, who is not a trusted author`,
     });
   }
 
   // Someone added the author to the trusted list since, or the issue was closed meanwhile.
   for (const item of ignored) {
+    const currentIssue =
+      item.issue !== null ? ctx.github.issue(project.id, item.issue.number) : undefined;
     const closed =
-      item.issue !== null &&
-      !open.has(item.issue.number) &&
-      ctx.github.issue(project.id, item.issue.number)?.state === "closed";
+      item.issue !== null && !open.has(item.issue.number) && currentIssue?.state === "closed";
     if (closed) {
       ctx.store.updateItem(item.id, (i) => ({
         ...i,
@@ -103,7 +109,11 @@ export async function intakeIssues(
         reason: "The issue was closed on GitHub",
         finishedAt: ctx.now().toISOString(),
       }));
-    } else if (isTrustedAuthor(item.author, trusted)) {
+    } else if (
+      !isAgentCreatedIssue(currentIssue?.body) &&
+      !isAgentCreatedIssue(item.summary) &&
+      isTrustedAuthor(item.author, trusted)
+    ) {
       ctx.store.updateItem(item.id, (i) => ({
         ...i,
         stage: "candidate",

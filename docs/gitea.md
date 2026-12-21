@@ -33,3 +33,7 @@ Gitea projects support the full CodeDen flow:
 - **CI observability and control:** inspect workflow runs, individual job step details, execution logs, downloadable workflow artifacts (saved into CodeDen's managed artifact folder), and rerun failed jobs, individual jobs, or whole runs on both GitHub Actions and Gitea Actions.
 - **Software and dark factory:** intake, classification, building, reviewing, merge queue, vision PRs (`codeden/vision`), CI checks, and automatic squash-merge reverts.
 - **Docker sandboxes:** per-operation brokered git credentials scoped strictly to the configured Gitea provider's origin.
+
+## Forgejo and Codeberg
+
+Forgejo and Codeberg implement the Gitea REST API v1 surface, so adding them as a **Gitea** provider should work for core issue, pull request, and status flows. Only Gitea has been tested directly; Forgejo-specific API differences (particularly in Actions endpoints or newer Forgejo-only fields) are not yet verified.

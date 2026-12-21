@@ -7,6 +7,7 @@ import {
   forgeSecretKey,
   sameForgeBaseUrl,
 } from "@codeden/contracts";
+import { parse } from "yaml";
 import type { SecretStore, StoredSecretKey } from "../secrets";
 
 /** A resolved Gitea token. Never logged, persisted or returned by an API. */
@@ -34,89 +35,34 @@ interface TeaLoginEntry {
   default?: boolean;
 }
 
-/** Strip an unquoted `# ...` YAML comment while preserving `#` inside single/double quotes. */
-function stripYamlComment(rawLine: string): string {
-  let quote: '"' | "'" | null = null;
-  for (let i = 0; i < rawLine.length; i++) {
-    const ch = rawLine[i];
-    if (quote) {
-      if (ch === "\\" && quote === '"') {
-        i++;
-      } else if (ch === quote) {
-        quote = null;
-      }
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === "#" && (i === 0 || /\s/.test(rawLine[i - 1] ?? ""))) {
-      return rawLine.slice(0, i);
-    }
-  }
-  return rawLine;
-}
-
 /**
- * Minimal, dependency-free parser for `tea` CLI's `config.yml` `logins:` list.
- * Extracts `{ name, url, token, default }` entries without executing anything.
+ * Parse `tea` CLI's `config.yml` `logins:` list using `yaml` (bounded aliases, no code execution).
+ * Extracts `{ name, url, token, default }` entries.
  */
-export function parseTeaConfig(yaml: string): TeaLoginEntry[] {
-  const entries: TeaLoginEntry[] = [];
-  let inLogins = false;
-  let itemIndent: number | null = null;
-  let current: Partial<TeaLoginEntry> | null = null;
-
-  const flush = () => {
-    if (current?.url && current?.token) {
-      entries.push({
-        name: current.name ?? "",
-        url: current.url,
-        token: current.token,
-        default: current.default,
-      });
-    }
-    current = null;
-  };
-
-  for (const rawLine of yaml.split(/\r?\n/)) {
-    const line = stripYamlComment(rawLine);
-    if (!line.trim()) continue;
-    if (/^logins\s*:/i.test(line)) {
-      inLogins = true;
-      itemIndent = null;
-      continue;
-    }
-    if (/^\S/.test(line)) {
-      if (inLogins) flush();
-      inLogins = false;
-      itemIndent = null;
-      continue;
-    }
-    if (!inLogins) continue;
-
-    const itemStart = /^(\s*)-\s*(.*)$/.exec(line);
-    if (itemStart) {
-      const indent = (itemStart[1] ?? "").length;
-      if (itemIndent === null) itemIndent = indent;
-      if (indent === itemIndent) {
-        flush();
-        current = {};
-      } else {
-        // Ignore nested list items inside a login entry (e.g. ssh_key_paths).
-        continue;
-      }
-    }
-    if (!current) continue;
-
-    const body = itemStart ? (itemStart[2] ?? "") : line;
-    const kv = /^\s*([a-zA-Z0-9_-]+)\s*:\s*(.*?)\s*$/.exec(body);
-    if (!kv?.[1]) continue;
-    const key = kv[1].toLowerCase();
-    const rawVal = (kv[2] ?? "").replace(/^["']|["']$/g, "").trim();
-    if (key === "name") current.name = rawVal;
-    else if (key === "url") current.url = rawVal;
-    else if (key === "token") current.token = rawVal;
-    else if (key === "default") current.default = rawVal === "true";
+export function parseTeaConfig(yamlText: string): TeaLoginEntry[] {
+  let parsed: unknown;
+  try {
+    parsed = parse(yamlText, { maxAliasCount: 10 });
+  } catch {
+    return [];
   }
-  flush();
+  if (!parsed || typeof parsed !== "object") return [];
+  const logins = (parsed as { logins?: unknown }).logins;
+  if (!Array.isArray(logins)) return [];
+  const entries: TeaLoginEntry[] = [];
+  for (const item of logins) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const url = typeof rec.url === "string" ? rec.url.trim() : "";
+    const token = typeof rec.token === "string" ? rec.token.trim() : "";
+    if (!url || !token) continue;
+    entries.push({
+      name: typeof rec.name === "string" ? rec.name.trim() : "",
+      url,
+      token,
+      ...(typeof rec.default === "boolean" ? { default: rec.default } : {}),
+    });
+  }
   return entries;
 }
 

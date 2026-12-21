@@ -148,6 +148,26 @@ export async function createIssue(
 export const CODEDEN_COMMENT_MARKER = "<!-- codeden -->";
 const MARKER_SUFFIX = `\n\n${CODEDEN_COMMENT_MARKER}`;
 
+/**
+ * Hidden marker appended to issues filed via MCP by an `agent` session (as opposed to `pm` or a
+ * human). Because MCP writes with the user's own token, factory intake checks this marker so
+ * agent-filed issues always enter as untrusted and never auto-queue work without human/PM review.
+ */
+export const CODEDEN_AGENT_ISSUE_MARKER = "<!-- codeden:agent-issue -->";
+
+/** True when an issue body carries the agent-filed marker. */
+export function isAgentCreatedIssue(body: string | null | undefined): boolean {
+  return Boolean(body?.includes(CODEDEN_AGENT_ISSUE_MARKER));
+}
+
+/** Append the agent-filed marker to an issue body unless already present. */
+export function markAgentCreatedIssueBody(body: string): string {
+  if (isAgentCreatedIssue(body)) return body;
+  return body.trim().length > 0
+    ? `${body}\n\n${CODEDEN_AGENT_ISSUE_MARKER}`
+    : CODEDEN_AGENT_ISSUE_MARKER;
+}
+
 /** True when a comment body was posted by CodeDen. */
 export function isCodedenComment(body: string): boolean {
   return body.includes(CODEDEN_COMMENT_MARKER) || body.includes("<!-- codeden:");

@@ -3,6 +3,7 @@ import {
   type ForgeProviderSummary,
   forgeDisplayName,
   projectForge,
+  type SecretsStatus,
 } from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleAlert, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
@@ -17,16 +18,24 @@ import {
   RepoProviderDialog,
   type RepoProviderEditorState,
 } from "./repo-provider-dialog";
+import { useSecrets } from "./secret-field";
 import { SettingRow, SettingsSection } from "./settings-ui";
 
-function sourceLabel(source: string | null | undefined): string {
+function sourceLabel(
+  source: string | null | undefined,
+  secretBackend?: SecretsStatus["backend"],
+): string {
   switch (source) {
     case "gh":
       return "the GitHub CLI";
     case "tea":
       return "the tea CLI config";
     case "keychain":
-      return "the OS keychain";
+      return secretBackend === "file"
+        ? "secrets.json (0600)"
+        : secretBackend === "memory"
+          ? "in-memory secret store"
+          : "the OS keychain";
     case "env":
       return "the environment";
     default:
@@ -43,6 +52,8 @@ export function GithubSettings() {
   const [editor, setEditor] = useState<RepoProviderEditorState | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const secretsStatus = useSecrets();
+  const secretBackend = secretsStatus.data?.backend;
 
   const { data, isFetching, refetch, error } = useQuery({
     queryKey: ["repo-providers", "list"],
@@ -82,13 +93,21 @@ export function GithubSettings() {
         ...(form.clearToken ? { clearToken: true } : {}),
       });
     },
-    onSuccess: (summary) => {
+    onSuccess: (summary, form) => {
       invalidate();
       setEditor(null);
+      const savedToken = Boolean(form.token.trim());
+      const description =
+        savedToken && secretBackend === "file"
+          ? "No OS keychain is available, so the token was saved in <home>/secrets.json (0600, plaintext)."
+          : savedToken && secretBackend === "memory"
+            ? "No OS keychain is available, so the token lasts until the server restarts."
+            : undefined;
       toast.success(
         summary.connection?.connected
           ? `Saved ${summary.config.name} (signed in as ${summary.connection.login})`
           : `Saved ${summary.config.name}`,
+        description ? { description } : undefined,
       );
     },
     onError: (e) => toast.error("Couldn't save repo provider", { description: e.message }),
@@ -156,7 +175,13 @@ export function GithubSettings() {
     <div className="space-y-6">
       <SettingsSection
         title="Repository providers"
-        description="Configure GitHub and self-hosted Gitea instances for issues, pull requests, checks, evidence and the software factory. Tokens live in the OS keychain and are never saved in settings.json."
+        description={
+          secretBackend === "file"
+            ? "Configure GitHub and self-hosted Gitea instances for issues, pull requests, checks, evidence and the software factory. No OS keychain is available on this host, so tokens are stored in plaintext inside <home>/secrets.json (mode 0600) and never in settings.json."
+            : secretBackend === "memory"
+              ? "Configure GitHub and self-hosted Gitea instances for issues, pull requests, checks, evidence and the software factory. No OS keychain is available, so tokens are kept in memory until the server restarts."
+              : "Configure GitHub and self-hosted Gitea instances for issues, pull requests, checks, evidence and the software factory. Tokens live in the OS keychain and are never saved in settings.json."
+        }
       >
         <div className="flex items-center justify-between gap-2 px-4 py-3">
           <p className="text-xs text-muted-foreground">
@@ -187,7 +212,7 @@ export function GithubSettings() {
           const connected = conn?.connected ?? false;
           const help = conn
             ? connected
-              ? `${p.config.baseUrl} · Signed in${conn.login ? ` as ${conn.login}` : ""} via ${sourceLabel(conn.source)}.`
+              ? `${p.config.baseUrl} · Signed in${conn.login ? ` as ${conn.login}` : ""} via ${sourceLabel(conn.source, secretBackend)}.`
               : `${p.config.baseUrl} · ${conn.message ?? "Not connected"}`
             : `${p.config.baseUrl} · Checking…`;
           return (
@@ -300,6 +325,7 @@ export function GithubSettings() {
       <RepoProviderDialog
         editor={editor}
         saving={save.isPending}
+        secretBackend={secretBackend}
         onChange={setEditor}
         onSave={(form) => save.mutate(form)}
       />

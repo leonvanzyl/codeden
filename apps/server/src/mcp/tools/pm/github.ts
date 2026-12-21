@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { markAgentCreatedIssueBody } from "../../../services/github/issues";
 import { defineTool } from "../../define";
 import { inGithubProject } from "../github/available";
 import { githubProject } from "../shared/helpers";
@@ -71,6 +72,9 @@ export const createIssue = defineTool({
     body: z.string().max(60_000),
     labels: z.array(z.string()).optional(),
   }),
-  handler: async (issue, { services, projectId }) =>
-    services.orchestration.github.createIssue(githubProject(services, projectId), issue),
+  handler: async (issue, { services, projectId, role }) =>
+    services.orchestration.github.createIssue(
+      githubProject(services, projectId),
+      role === "agent" ? { ...issue, body: markAgentCreatedIssueBody(issue.body) } : issue,
+    ),
 });

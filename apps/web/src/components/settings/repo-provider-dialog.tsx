@@ -1,3 +1,4 @@
+import type { SecretsStatus } from "@codeden/contracts";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -37,12 +38,25 @@ export const emptyRepoProviderEditor = (): RepoProviderEditorState => ({
 interface RepoProviderDialogProps {
   editor: RepoProviderEditorState | null;
   saving: boolean;
+  secretBackend?: SecretsStatus["backend"];
   onChange: (next: RepoProviderEditorState | null) => void;
   onSave: (form: RepoProviderEditorState) => void;
 }
 
 /** Add/edit modal for repository providers (built-in GitHub fallback token or Gitea servers). */
-export function RepoProviderDialog({ editor, saving, onChange, onSave }: RepoProviderDialogProps) {
+export function RepoProviderDialog({
+  editor,
+  saving,
+  secretBackend,
+  onChange,
+  onSave,
+}: RepoProviderDialogProps) {
+  const storeLocation =
+    secretBackend === "file"
+      ? "<home>/secrets.json (0600, plaintext)"
+      : secretBackend === "memory"
+        ? "in-memory secret store"
+        : "OS keychain";
   return (
     <Dialog open={editor !== null} onOpenChange={(open) => !open && onChange(null)}>
       <DialogContent className="sm:max-w-lg">
@@ -56,8 +70,8 @@ export function RepoProviderDialog({ editor, saving, onChange, onSave }: RepoPro
           </DialogTitle>
           <DialogDescription>
             {editor?.builtIn
-              ? "GitHub normally uses your `gh auth login` session. Set an optional OS keychain Personal Access Token as a fallback."
-              : "Connect a self-hosted or local Gitea server. Personal Access Tokens are stored in your OS keychain and never written to settings.json."}
+              ? `GitHub normally uses your \`gh auth login\` session. Set an optional Personal Access Token as a fallback (stored in ${storeLocation}).`
+              : `Connect a self-hosted or local Gitea server. Personal Access Tokens are stored in ${storeLocation} and never written to settings.json.`}
           </DialogDescription>
         </DialogHeader>
         {editor && (
@@ -120,7 +134,7 @@ export function RepoProviderDialog({ editor, saving, onChange, onSave }: RepoPro
                 Personal Access Token{" "}
                 {editor.hasStoredToken
                   ? "(leave blank to keep current)"
-                  : "(stored in OS keychain)"}
+                  : `(stored in ${storeLocation})`}
               </label>
               <Input
                 id="rp-token"
@@ -131,6 +145,12 @@ export function RepoProviderDialog({ editor, saving, onChange, onSave }: RepoPro
                 placeholder={editor.hasStoredToken ? "••••••••" : "Paste Personal Access Token"}
                 className="font-mono text-xs"
               />
+              {secretBackend === "file" && editor.token.trim().length > 0 && (
+                <p className="text-2xs text-status-waiting">
+                  No OS keychain is available on this host. Saving writes this token in plaintext to{" "}
+                  <code className="font-mono">&lt;home&gt;/secrets.json</code> (owner-only 0600).
+                </p>
+              )}
               {editor.hasStoredToken && !editor.token && (
                 <label className="mt-1 flex items-center gap-2 text-2xs text-muted-foreground">
                   <input
@@ -138,7 +158,7 @@ export function RepoProviderDialog({ editor, saving, onChange, onSave }: RepoPro
                     checked={editor.clearToken}
                     onChange={(e) => onChange({ ...editor, clearToken: e.target.checked })}
                   />
-                  Remove stored token from keychain
+                  Remove stored token
                 </label>
               )}
               {editor.mode === "edit" &&
