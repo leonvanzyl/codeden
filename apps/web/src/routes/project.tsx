@@ -15,6 +15,7 @@ import { AutomationsPanel } from "@/components/automations/automations-panel";
 import { SectionLabel } from "@/components/common/bits";
 import { IconAction } from "@/components/common/icon-action";
 import { FactoryPanel } from "@/components/factory/factory-panel";
+import { OnboardingCard } from "@/components/factory/onboarding-card";
 import { ProjectMode } from "@/components/factory/project-mode";
 import { ProjectGithub } from "@/components/github/project-github";
 import { ArchivedSessionsList, SessionsList } from "@/components/project/lists";
@@ -169,7 +170,10 @@ export function ProjectPage({
             </div>
           ) : (
             <>
-              {factory && <FactoryPanel project={project} />}
+              <OnboardingCard project={project} />
+              {(factory || (project.kind === "local" && project.isGitRepo)) && (
+                <FactoryPanel project={project} />
+              )}
               <NowNext work={work} projectId={projectId} titleOf={titleOf} />
               <ProjectSpendCard projectId={projectId} />
               <section ref={sessionsRef} className="scroll-mt-6" aria-label="Sessions">

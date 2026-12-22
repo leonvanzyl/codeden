@@ -20,6 +20,7 @@ import { ChecksColumn, IgnoredColumn, RecentColumn } from "./factory-columns";
 import { FactoryGuideButton } from "./factory-guide";
 import { KillSwitchButton } from "./kill-switch";
 import { LessonsCard } from "./lessons-card";
+import { LocalFactoryPanel } from "./local-factory-panel";
 import { LOOP_LABEL, MODE_LABEL } from "./meta";
 import { PipelineDiagram } from "./pipeline-diagram";
 import { PullRequestsCard } from "./pull-requests-card";
@@ -118,6 +119,8 @@ export function FactoryPanel({ project }: { project: Project }) {
   });
 
   if (!f) return <Skeleton className="h-72 w-full rounded-xl" />;
+  if (f.local) return <LocalFactoryPanel project={project} status={f} />;
+  if (project.kind === "local" && !f.experimental) return null;
   const stopped = f.killSwitch || f.globalKillSwitch || f.loopState === "stopped";
   const readyCount = f.inProgress.filter(
     (w) => w.step === "merge" && w.stage === "verifying",
@@ -263,8 +266,12 @@ export function FactoryPanel({ project }: { project: Project }) {
             <Meter
               label="Merges today"
               value={f.mergesToday}
-              max={f.limits.maxMergesPerDay}
-              display={`${f.mergesToday} / ${f.limits.maxMergesPerDay}`}
+              max={f.limits.maxMergesPerDay ?? 0}
+              display={
+                f.limits.maxMergesPerDay === null
+                  ? `${f.mergesToday}, no limit`
+                  : `${f.mergesToday} / ${f.limits.maxMergesPerDay}`
+              }
               warn={false}
             />
           ) : (
