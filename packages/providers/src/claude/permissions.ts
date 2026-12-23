@@ -4,6 +4,7 @@ import { asksAtEveryLevel, touchesCodeden } from "../policy/assessment";
 import { isInNotes } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import type { RiskContext } from "../policy/risk";
+import { RunTimePaths } from "../policy/run-time-paths";
 import { str } from "../util/text";
 import {
   assessClaudeTool,
@@ -49,6 +50,7 @@ export class ClaudePolicy {
   private readonly sessionAllow = new Set<string>();
   /** `allow_session` decisions on calls that touched CodeDen's own credentials (`credentialKey`). */
   private readonly credentialAllow = new Set<string>();
+  private readonly runTimePaths = new RunTimePaths();
   /** Plan mode: edits outside Claude's notes and writing commands are refused. */
   private planning = false;
 
@@ -85,8 +87,9 @@ export class ClaudePolicy {
   }
 
   /**
-   * Why a call is refused outright (read-only sessions, plan mode), or undefined. `dir` is the
-   * shell's current directory, as for `gate`.
+   * Why a call is refused outright (read-only sessions, plan mode, and at Unrestricted the first
+   * time it changes a path only known when it runs), or undefined. `dir` is the shell's current
+   * directory, as for `gate`.
    */
   denial(toolName: string, input: Record<string, unknown>, dir?: string): string | undefined {
     if (this.isReadOnly && touchesCodeden(this.assess(toolName, input, dir))) {
@@ -97,7 +100,12 @@ export class ClaudePolicy {
     // A planning agent writes its plan into Claude's notes folders, at every level (the
     // `read_only` level included). Read-only roles (orchestrator, PMs) never plan.
     if (this.planning && !this.readOnly && this.isNotesEdit(toolName, input)) return undefined;
-    if (!this.isReadOnly) return this.planning ? this.planDenial(toolName, input) : undefined;
+    if (!this.isReadOnly) {
+      if (this.planning) return this.planDenial(toolName, input);
+      const key = `${dir ?? this.ctx.cwd}\n${this.key(toolName, input)}`;
+      if (!this.gate(toolName, input, dir).ask) return undefined;
+      return this.runTimePaths.refusal(this.autonomy, this.assess(toolName, input, dir), key);
+    }
     if (EDIT_TOOLS.has(toolName)) {
       return this.readOnly
         ? "This session is read-only: it cannot edit files. Act through CodeDen tools instead."

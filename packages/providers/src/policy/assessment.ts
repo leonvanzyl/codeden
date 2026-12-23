@@ -20,6 +20,11 @@ export type RiskAssessment =
        * (`./provider-logins`), which would hand over the user's account.
        */
       always?: true;
+      /**
+       * With `always`: it asks only because the path or folder it changes is known when the
+       * command runs, not because it names a guard (`./run-time-paths`).
+       */
+      unresolved?: true;
     };
 
 export const SAFE: RiskAssessment = { risky: false };
@@ -44,13 +49,13 @@ export const asksAtEveryLevel = (risk: RiskAssessment): boolean =>
 /**
  * How severe a verdict is: the highest permission level that still asks about it. CodeDen's own
  * credentials (every level asks, and read-only sessions are refused) come before what else every
- * level asks about, then a write outside the worktree, which Full asks about, then the risks only
- * Auto asks about, then no risk.
+ * level asks about, a named guard before a path only known when the command runs, then a write
+ * outside the worktree, which Full asks about, then the risks only Auto asks about, then no risk.
  */
 function severity(risk: RiskAssessment): number {
   if (!risk.risky) return 0;
-  if (risk.codeden === true) return 4;
-  if (risk.always === true) return 3;
+  if (risk.codeden === true) return 5;
+  if (risk.always === true) return risk.unresolved ? 3 : 4;
   return risk.action === "outside_worktree" ? 2 : 1;
 }
 
