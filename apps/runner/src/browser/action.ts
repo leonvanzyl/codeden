@@ -1,5 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
-import type { BrowserDialog, BrowserPageChanges, BrowserProblems } from "@codeden/contracts";
+import {
+  type BrowserDialog,
+  type BrowserPageChanges,
+  type BrowserProblems,
+  redactAndCount,
+} from "@codeden/contracts";
 import type { Download, Frame, Page, Request, Response } from "playwright-core";
 import type { BrowserSession } from "./session";
 import { DOM_MAX_MS, type PageActivity, QUIET_MS, waitUntilSettled } from "./settle";
@@ -13,8 +18,15 @@ export interface ActionResult {
 
 /** Problems listed with their text; the rest are only counted. */
 const MAX_LISTED = 3;
-/** Longest line of a listed problem. */
+/** Longest line of a listed problem, and longest download name: well inside the contract. */
 const MAX_LINE = 300;
+/**
+ * An answered navigation reaches its page within moments. One that hasn't after this long has no
+ * page to reach (the answer was handled some other way), so nothing is left to wait for.
+ */
+const COMMIT_MAX_MS = 2_000;
+/** "No content" and "reset content": the browser stays on the page it has. */
+const NO_PAGE = new Set([204, 205]);
 
 /**
  * Resolves once nothing in the page's body changed for `QUIET_MS`, or after `DOM_MAX_MS`. Inline
@@ -63,6 +75,8 @@ class ActionWatch implements PageActivity {
   private movedAt = Number.NEGATIVE_INFINITY;
   private waiting: (() => void)[] = [];
   private loading = false;
+  private crashed = false;
+  private commitTimer: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly session: BrowserSession,
@@ -81,6 +95,7 @@ class ActionWatch implements PageActivity {
     this.page.on("framenavigated", this.onNavigated);
     this.page.on("download", this.onDownload);
     this.page.on("close", this.wake);
+    this.page.on("crash", this.onCrash);
   }
 
   stop(): void {
@@ -90,7 +105,14 @@ class ActionWatch implements PageActivity {
     this.page.off("framenavigated", this.onNavigated);
     this.page.off("download", this.onDownload);
     this.page.off("close", this.wake);
+    this.page.off("crash", this.onCrash);
+    clearTimeout(this.commitTimer);
     this.wake();
+  }
+
+  /** The page is gone, closed or crashed: an action that failed with it did go through. */
+  get gone(): boolean {
+    return this.crashed || this.page.isClosed();
   }
 
   async settle(): Promise<void> {
@@ -98,7 +120,7 @@ class ActionWatch implements PageActivity {
   }
 
   interrupted(): boolean {
-    return this.page.isClosed() || this.session.dialogs.get(this.tabId) !== undefined;
+    return this.gone || this.session.dialogs.get(this.tabId) !== undefined;
   }
 
   navigating(): boolean {
@@ -143,7 +165,10 @@ class ActionWatch implements PageActivity {
     const tabsNow = session.isClosed ? [] : session.listTabs();
     const url = tabsNow.find((t) => t.tabId === tabId)?.url ?? this.url;
     // A page that isn't there yet has no title of its own.
-    const title = this.loading || this.interrupted() ? this.title : await session.readTitle(tabId);
+    const title =
+      this.loading || this.interrupted()
+        ? this.title
+        : await session.readTitle(tabId).catch(() => this.title);
     const opened = tabsNow.filter((t) => !this.tabs.has(t.tabId));
     const since = {
       tabId,
@@ -161,11 +186,15 @@ class ActionWatch implements PageActivity {
       ...(title !== this.title ? { title } : {}),
       ...(opened.length > 0 ? { openedTabs: opened.slice(0, 20) } : {}),
       ...(closed ? { closed } : {}),
-      ...(errors.length > 0 ? { errors: problems(errors.map((e) => e.text)) } : {}),
+      ...(this.crashed && !closed ? { crashed: true } : {}),
+      // These come with every result, asked for or not, so no secrets in them.
+      ...(errors.length > 0
+        ? { errors: problems(errors.map((e) => redactAndCount(e.text).text)) }
+        : {}),
       ...(failed.length > 0
         ? {
             failedRequests: problems(
-              failed.map((e) => `${e.method} ${e.url} -> ${e.failure ?? e.status}`),
+              failed.map((e) => `${e.method} ${plainUrl(e.url)} -> ${e.failure ?? e.status}`),
             ),
           }
         : {}),
@@ -182,7 +211,21 @@ class ActionWatch implements PageActivity {
     if (request.isNavigationRequest() && isMainFrame(request, this.page)) this.navigation = request;
   };
 
-  private readonly onResponse = (response: Response) => this.onDone(response.request());
+  private readonly onResponse = (response: Response) => {
+    const request = response.request();
+    if (this.navigation === request) {
+      if (NO_PAGE.has(response.status())) this.navigation = null;
+      else {
+        clearTimeout(this.commitTimer);
+        this.commitTimer = setTimeout(() => {
+          if (this.navigation === request) this.navigation = null;
+          this.wake();
+        }, COMMIT_MAX_MS);
+        this.commitTimer.unref?.();
+      }
+    }
+    this.onDone(request);
+  };
 
   /** Answered (the body follows at once, or streams for as long as it likes) or failed. */
   private readonly onDone = (request: Request) => {
@@ -198,9 +241,14 @@ class ActionWatch implements PageActivity {
   };
 
   private readonly onDownload = (download: Download) => {
-    this.downloads.push(download.suggestedFilename());
+    this.downloads.push(clip(download.suggestedFilename()));
     // A link that downloads never reaches a new page.
     this.navigation = null;
+    this.wake();
+  };
+
+  private readonly onCrash = () => {
+    this.crashed = true;
     this.wake();
   };
 
@@ -212,11 +260,22 @@ class ActionWatch implements PageActivity {
   };
 }
 
+const clip = (text: string) => (text.length > MAX_LINE ? `${text.slice(0, MAX_LINE)}…` : text);
+
+/** A request's address without what may hold a secret: credentials, query and fragment. */
+function plainUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    return url.host ? `${url.protocol}//${url.host}${url.pathname}` : url.protocol;
+  } catch {
+    return raw.split(/[?#]/)[0] ?? "";
+  }
+}
+
 function problems(all: string[]): BrowserProblems {
-  const first = all.slice(0, MAX_LISTED).map((text) => {
-    const line = text.split("\n")[0]?.trim() || "(no message)";
-    return line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line;
-  });
+  const first = all
+    .slice(0, MAX_LISTED)
+    .map((text) => clip(text.split("\n")[0]?.trim() || "(no message)"));
   return { count: all.length, first };
 }
 
@@ -231,14 +290,14 @@ export async function act(
   action: () => Promise<unknown>,
 ): Promise<ActionResult> {
   const watch = new ActionWatch(session, tabId);
-  const page = session.page(tabId);
   try {
     const { dialog } = await session.dialogs.race(tabId, async () => {
       try {
         await action();
       } catch (error) {
-        // The action closed its own tab (a popup's Done button): it did what it was for.
-        if (!page.isClosed()) throw error;
+        // The action closed its own tab (a popup's Done button) or crashed the page: that is its
+        // outcome, and `changes` says so.
+        if (!watch.gone) throw error;
       }
       await watch.settle();
     });

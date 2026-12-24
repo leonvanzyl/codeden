@@ -7,3 +7,5 @@ section: fixed
 - **Agents can look at very long pages.** A full-page screenshot could be too tall for a model to accept or to read. The agent now sees the top 3,000 pixels, and the saved file still has the whole page.
 - **The session browser stays quick after a page opens another tab.** The new tab could push the one in use into the background, where each click took over a second longer. Edge's own downloads page no longer turns up as a tab either.
 - **The address bar shows the address that failed.** When a page couldn't be reached it showed the browser's internal error address instead.
+- **Closing the last browser tab closes the browser.** It used to leave a browser without tabs, where opening an address failed. Opening an address now starts a new tab.
+- **Interrupting an agent stops its running CodeDen tool.** A cancellation an agent sent didn't reach a call already running, such as an image being generated, so it ran on.

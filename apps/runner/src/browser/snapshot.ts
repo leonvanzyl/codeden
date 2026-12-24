@@ -9,6 +9,7 @@ import {
   printWithin,
   search,
 } from "./aria-tree";
+import { failureReason } from "./failure";
 import type { BrowserSession } from "./session";
 
 /**
@@ -45,7 +46,11 @@ async function read(
       dialog,
     };
   }
-  const text = await page.ariaSnapshot({ mode: "ai", timeout: session.timeoutMs });
+  const text = await page
+    .ariaSnapshot({ mode: "ai", timeout: session.timeoutMs })
+    .catch((error: unknown) => {
+      throw new CommandError("action_failed", `Could not read the page: ${failureReason(error)}.`);
+    });
   return {
     tabId: id,
     url: page.url(),

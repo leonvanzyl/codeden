@@ -3,6 +3,7 @@ import { IconAction } from "@/components/common/icon-action";
 import { useClient } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { SessionBrowser } from "./use-session-browser";
+import { isBlankTab } from "./use-toolbar";
 
 /** The browser's tabs above its toolbar, with a button for a new one. Hidden for a single tab. */
 export function BrowserTabs({
@@ -22,7 +23,8 @@ export function BrowserTabs({
         aria-label="Browser tabs"
       >
         {browser.tabs.map((t) => {
-          const name = t.url === "about:blank" ? "New tab" : t.title || t.url;
+          const blank = isBlankTab(t);
+          const name = blank ? "New tab" : t.title || t.url;
           return (
             <div
               key={t.tabId}
@@ -46,7 +48,7 @@ export function BrowserTabs({
                   )
                 }
                 className="h-full min-w-0 flex-1 truncate text-left"
-                title={t.url === "about:blank" ? undefined : t.url}
+                title={blank ? undefined : t.url}
               >
                 {name}
               </button>

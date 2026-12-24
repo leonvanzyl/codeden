@@ -1,4 +1,4 @@
-import type { BrowserAgentAction } from "@codeden/contracts";
+import { type BrowserAgentAction, completeBrowserUrl } from "@codeden/contracts";
 import { ArrowLeft, ArrowRight, Bot, Camera, Plus, RotateCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { IconAction } from "@/components/common/icon-action";
@@ -9,7 +9,13 @@ import { BrowserMenu } from "./browser-menu";
 import { DevServerMenu } from "./dev-servers";
 import type { ViewportMode } from "./use-panel-viewport";
 import type { SessionBrowser } from "./use-session-browser";
-import { shortAddress, useSendScreenshot, useShownLoading, useToolbarRoom } from "./use-toolbar";
+import {
+  isBlankTab,
+  shortAddress,
+  useSendScreenshot,
+  useShownLoading,
+  useToolbarRoom,
+} from "./use-toolbar";
 
 /** Toolbar buttons are 40px on touch screens. */
 const touch = "touch:size-10";
@@ -139,11 +145,13 @@ function AddressBar({
   const client = useClient();
   const tab = browser.activeTab;
   // A new tab is empty, not "about:blank".
-  const current = tab?.url === "about:blank" ? "" : (tab?.url ?? "");
+  const current = !tab || isBlankTab(tab) ? "" : tab.url;
   /** What is being typed; null at rest, when the page's own address shows. */
   const [draft, setDraft] = useState<string | null>(null);
-  /** The address on its way, shown until the page is there. */
+  /** The address on its way, shown until the tab is somewhere else: there, or redirected. */
   const [opening, setOpening] = useState<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new address ends it.
+  useEffect(() => setOpening(null), [current]);
   const input = useRef<HTMLInputElement>(null);
 
   // Focusing shows the whole address, all of it selected, ready to replace or copy.
@@ -156,10 +164,12 @@ function AddressBar({
     const target = draft?.trim();
     input.current?.blur();
     if (!target) return;
-    setOpening(target);
+    // As it will be asked for: `bank.com` opens without encryption, and says so while it loads.
+    const address = completeBrowserUrl(target);
+    setOpening(address);
     void browser
       .run("Couldn't open the page", () => client.browser.navigate(sessionId, target, tab?.tabId))
-      .then(() => setOpening((now) => (now === target ? null : now)));
+      .then(() => setOpening((now) => (now === address ? null : now)));
   };
 
   return (

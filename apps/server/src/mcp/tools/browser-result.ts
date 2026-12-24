@@ -32,6 +32,15 @@ export function dialogNote(dialog: BrowserDialog): string {
   return `${dialog.type === "alert" ? "An" : "A"} ${describeDialog(dialog)} is open on tab ${dialog.tabId} (dialogId "${dialog.dialogId}"). The page waits until it is answered: call browser_dialog with that dialogId and ${choices}${prompt}. Unanswered, it is dismissed after ${minutes} minutes.`;
 }
 
+/** Longest address and title in a result: a page chooses both, and a `data:` address is a page. */
+const MAX_URL = 1_000;
+const MAX_TITLE = 200;
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
+
+/** `t1 Home - http://localhost:5173/`. */
+export const tabText = (tab: { tabId: string; title: string; url: string }) =>
+  `${tab.tabId} ${cut(tab.title, MAX_TITLE) || "(untitled)"} - ${cut(tab.url, MAX_URL)}`;
+
 /** `2 console errors: a | b`, with how many more there were. */
 function problemLine(what: string, { count, first }: BrowserProblems): string {
   const more = count - first.length;
@@ -43,13 +52,15 @@ export function changeLines(changes: BrowserPageChanges | undefined): string[] {
   if (!changes) return [];
   const lines: string[] = [];
   if (changes.closed) lines.push("The tab closed.");
+  if (changes.crashed) {
+    lines.push("The page crashed. Close its tab and open a new one with browser_tabs.");
+  }
+  const title = changes.title ? cut(changes.title, MAX_TITLE) : undefined;
   if (changes.url) {
-    lines.push(`Page is now ${changes.url}${changes.title ? ` "${changes.title}"` : ""}`);
-  } else if (changes.title) lines.push(`Page title is now "${changes.title}"`);
+    lines.push(`Page is now ${cut(changes.url, MAX_URL)}${title ? ` "${title}"` : ""}`);
+  } else if (title) lines.push(`Page title is now "${title}"`);
   for (const tab of changes.openedTabs ?? []) {
-    lines.push(
-      `Opened tab ${tab.tabId} in the background: ${tab.title || "(untitled)"} - ${tab.url}`,
-    );
+    lines.push(`Opened a tab in the background: ${tabText(tab)}`);
   }
   if (changes.downloads) lines.push(`Download started: ${changes.downloads.join(", ")}`);
   if (changes.errors) lines.push(problemLine("console error", changes.errors));

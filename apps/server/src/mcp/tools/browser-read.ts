@@ -1,8 +1,8 @@
-import { BrowserAriaRole, MAX_FIND_RESULTS } from "@codeden/contracts";
+import { BrowserAriaRole, MAX_FIND_RESULTS, redactAndCount } from "@codeden/contracts";
 import { z } from "zod";
 import { defineTool } from "../define";
 import { ref, tabId } from "./browser";
-import { dialogNote } from "./browser-result";
+import { dialogNote, tabText } from "./browser-result";
 
 /**
  * The tools an agent reads its browser with (§12.2): the page as an accessibility tree, whole, in
@@ -10,8 +10,9 @@ import { dialogNote } from "./browser-result";
  */
 
 const count = (n: number) => n.toLocaleString("en-US");
-const heading = (page: { tabId: string; title: string; url: string }) =>
-  `Tab ${page.tabId}: ${page.title} - ${page.url}`;
+const heading = (page: { tabId: string; title: string; url: string }) => `Tab ${tabText(page)}`;
+/** Logs show whatever the page wrote and asked for: credentials in it stay out of transcripts. */
+const safe = (text: string) => redactAndCount(text).text;
 
 export const browserSnapshot = defineTool({
   name: "browser_snapshot",
@@ -100,15 +101,15 @@ export const browserLogs = defineTool({
     if (input.kind !== "network") {
       lines.push(`Console (${logs.console.length}):`);
       for (const e of logs.console) {
-        const where = e.url ? ` (${e.url}${e.line !== undefined ? `:${e.line}` : ""})` : "";
-        lines.push(`#${e.id} [${e.level}] ${e.text}${where}`);
+        const where = e.url ? ` (${safe(e.url)}${e.line !== undefined ? `:${e.line}` : ""})` : "";
+        lines.push(`#${e.id} [${e.level}] ${safe(e.text)}${where}`);
       }
     }
     if (input.kind !== "console") {
       lines.push(`Network (${logs.network.length}):`);
       for (const e of logs.network) {
         const result = e.failure ?? (e.status === null ? "pending" : String(e.status));
-        lines.push(`#${e.id} ${e.method} ${e.url} -> ${result} (${e.resourceType})`);
+        lines.push(`#${e.id} ${e.method} ${safe(e.url)} -> ${result} (${e.resourceType})`);
       }
     }
     return lines.join("\n");

@@ -1,4 +1,4 @@
-import { DEFAULT_ATTACHMENT_LIMIT_MB } from "@codeden/contracts";
+import { type BrowserTab, DEFAULT_ATTACHMENT_LIMIT_MB } from "@codeden/contracts";
 import { type RefObject, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { filesToAttachments } from "@/components/composer/attachments";
@@ -78,6 +78,9 @@ export function webAddress(url: string | undefined): string | null {
   return url && /^https?:\/\//i.test(url) ? url : null;
 }
 
+/** A tab nothing was opened in yet. A page can write into `about:blank` too, and title it. */
+export const isBlankTab = (tab: BrowserTab) => tab.url === "about:blank" && !tab.title;
+
 function fileOf(base64: string, mediaType: string): File {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   return new File([bytes], `page.${mediaType === "image/png" ? "png" : "jpg"}`, {
@@ -92,9 +95,9 @@ async function pagePicture(
   native: boolean,
 ): Promise<File | null> {
   if (native) {
-    const url = await platform.nativeBrowser?.capture(sessionId);
-    const data = url?.split(",")[1];
-    return data ? fileOf(data, "image/png") : null;
+    const url = (await platform.nativeBrowser?.capture(sessionId)) ?? "";
+    const [, mediaType, data] = /^data:(image\/[a-z]+);base64,(.+)$/s.exec(url) ?? [];
+    return mediaType && data ? fileOf(data, mediaType) : null;
   }
   let frame: FrameMessage | undefined;
   // A new listener gets the newest frame at once.

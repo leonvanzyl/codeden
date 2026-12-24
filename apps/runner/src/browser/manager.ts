@@ -10,7 +10,7 @@ import { DEFAULT_EVALUATE_GUARD, type EvaluateGuard, openInNewTab } from "./agen
 import { type LaunchedBrowser, type LaunchOptions, launchChromium } from "./launcher";
 import { connectRelay, type RelayConnection, toPlaywrightCookies } from "./relay";
 import { BrowserSession } from "./session";
-import { devServerUrl } from "./urls";
+import { devServerUrl, normalizeUrl } from "./urls";
 import { DEFAULT_VIEWPORT, fitViewport, type ViewportMetrics } from "./viewport";
 
 export interface BrowserManagerOptions extends LaunchOptions {
@@ -95,6 +95,8 @@ export class BrowserManager {
     url?: string,
     relay?: BrowserRelayEndpoint,
   ): Promise<BrowserSession> {
+    // Refused before a browser opens for it.
+    if (url) normalizeUrl(url);
     const session = await this.ensureSession(sessionId, relay);
     if (session.listTabs().length === 0) await session.openTab(url);
     else if (url) await session.navigate(url);
@@ -242,7 +244,11 @@ export class BrowserManager {
       disconnect: () => browser.close(),
     });
     this.sessions.set(sessionId, session);
-    browser.on("disconnected", () => void this.onRelayLost(sessionId, session));
+    browser.on("disconnected", () => {
+      this.onRelayLost(sessionId, session).catch((error: unknown) => {
+        this.opts.log?.(`browser: after losing session ${sessionId}'s views: ${String(error)}`);
+      });
+    });
     this.opts.log?.(`browser: session ${sessionId} uses the desktop app's views`);
     return session;
   }
@@ -273,7 +279,7 @@ export class BrowserManager {
     this.launched = undefined;
     for (const [id, session] of this.sessions) {
       if (session.engine !== "runner") continue;
-      void session.close();
+      void session.close().catch(() => undefined);
       this.sessions.delete(id);
     }
   }

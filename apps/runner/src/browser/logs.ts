@@ -76,7 +76,8 @@ export class BrowserLogs {
         id: this.nextId++,
         tabId,
         level: "pageerror",
-        text: clip(error.stack ?? error.message),
+        // A page can throw anything: what isn't an Error has no stack.
+        text: clip(error.stack || error.message || "The page threw a value that is not an Error"),
         ts: new Date().toISOString(),
       });
     });

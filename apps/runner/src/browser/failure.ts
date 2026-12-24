@@ -43,6 +43,12 @@ const CAUSES: [pattern: RegExp, describe: (match: RegExpExecArray) => string][] 
     () => "it keeps moving. Wait for its animation to end with browser_wait, then try again",
   ],
   [
+    // Also after an answer that carries no page (204): Playwright then waits for one all the same.
+    /^waiting for "(.+)" navigation to finish/,
+    (m) =>
+      `the tab still waits for ${clip(m[1] ?? "a page")}, which may never come. If a browser_wait doesn't help, reload the tab with browser_tabs (what was typed in it is lost)`,
+  ],
+  [
     /^element was detached from the DOM/,
     () => "the page replaced it. Take a new browser_snapshot for its new ref",
   ],
@@ -54,6 +60,9 @@ const clip = (text: string) =>
 /** The cause of a failed page action, without a full stop: from the call log, else the headline. */
 export function failureReason(error: unknown): string {
   const raw = (error instanceof Error ? error.message : String(error)).replace(ANSI, "");
+  if (/\b(?:Page|Target) crashed\b/.test(raw)) {
+    return "the page crashed. Close its tab and open a new one with browser_tabs";
+  }
   const [headline = "", ...log] = raw.split("\n");
   // "2 × waiting for ..." repeats collapse in the log; the marker isn't part of the cause.
   const lines = log.map((line) => line.replace(/^[\s-]*(?:\d+ × )?/, "").trim());

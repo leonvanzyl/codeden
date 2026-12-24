@@ -86,6 +86,12 @@ interface TabState {
   sized: Promise<void>;
 }
 
+/** The page's title. While one is on its way Playwright answers "Loading <url>": then `known`. */
+async function pageTitle(page: Page, known: string): Promise<string> {
+  const title = await page.title();
+  return /^Loading [a-z]+:/.test(title) ? known : title;
+}
+
 /** A tab's address; where a page didn't load, the one it stands for instead of the error page's. */
 function urlOf({ page, failedUrl }: TabState): string {
   const url = page.url();
@@ -149,15 +155,15 @@ export class BrowserSession {
     void this.screencast.setFrameSize(frame, this.viewport);
     // Pages opened by the page itself (popups, target=_blank) become tabs too.
     this.context.on("page", (page) => {
+      // Pages can still open while the browser closes, and they close with it.
+      if (this.closed) return;
       // The browser's own pages (Edge opens its downloads list) are no tabs of the session.
       if (/^(?:edge|chrome|devtools):/.test(page.url())) void page.close().catch(() => undefined);
       else if (!this.byPage.has(page)) this.register(page, false);
       // The shown tab stays in front: one behind another draws about once a second, and every
       // click waits for its element to be drawn in the same place twice.
-      if (!this.native && this.activeTabId)
-        void this.page()
-          .bringToFront()
-          .catch(() => undefined);
+      const shown = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
+      if (!this.native) void shown?.page.bringToFront().catch(() => undefined);
     });
     // A relay announces the views the app already has (the runner reconnected).
     for (const page of this.context.pages()) if (!this.byPage.has(page)) this.register(page, true);
@@ -357,10 +363,11 @@ export class BrowserSession {
       state.status = status;
       this.publishTabs();
     });
+    const retitle = () => void this.refreshTitle(page).catch(() => undefined);
     page.on("framenavigated", (frame) => {
-      if (frame === page.mainFrame()) void this.refreshTitle(page);
+      if (frame === page.mainFrame()) retitle();
     });
-    page.on("load", () => void this.refreshTitle(page));
+    page.on("load", retitle);
     page.on("requestfailed", (request) => {
       if (request.isNavigationRequest() && isMainFrame(request, page)) {
         state.failedUrl = request.url();
@@ -369,8 +376,9 @@ export class BrowserSession {
     page.on("close", () => {
       // A dropped relay closes every native tab at once: wait a moment to tell that apart
       // from a tab really closing, so the tabs can still be reopened elsewhere.
-      if (this.native) setTimeout(() => void this.onClosed(state), NATIVE_CLOSE_SETTLE_MS);
-      else void this.onClosed(state);
+      const gone = () => void this.onClosed(state).catch(() => undefined);
+      if (this.native) setTimeout(gone, NATIVE_CLOSE_SETTLE_MS);
+      else gone();
     });
     if (!this.activeTabId) void this.activate(tabId).catch(() => undefined);
     else if (!quiet) this.publishTabs();
@@ -408,7 +416,7 @@ export class BrowserSession {
   async readTitle(tabId: string): Promise<string> {
     const { page } = this.tabState(tabId);
     const known = this.titles.get(tabId) ?? "";
-    const title = await withTimeout(page.title(), TITLE_TIMEOUT_MS).catch(() => known);
+    const title = await withTimeout(pageTitle(page, known), TITLE_TIMEOUT_MS).catch(() => known);
     if (title !== known && this.tabs.has(tabId)) {
       this.titles.set(tabId, title);
       this.publishTabs();
@@ -419,7 +427,10 @@ export class BrowserSession {
   private async refreshTitle(page: Page): Promise<void> {
     const state = this.byPage.get(page);
     if (!state || page.isClosed()) return;
-    this.titles.set(state.tabId, await page.title().catch(() => ""));
+    const title = await pageTitle(page, this.titles.get(state.tabId) ?? "").catch(() => "");
+    // The tab may have closed while its page answered.
+    if (!this.tabs.has(state.tabId)) return;
+    this.titles.set(state.tabId, title);
     this.publishTabs();
   }
 

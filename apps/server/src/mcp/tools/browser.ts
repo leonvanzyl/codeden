@@ -1,7 +1,7 @@
 import { type BrowserTab, MAX_FOCUS_TYPE_CHARS } from "@codeden/contracts";
 import { z } from "zod";
 import { defineTool, ToolError } from "../define";
-import { actionReply } from "./browser-result";
+import { actionReply, tabText } from "./browser-result";
 
 /**
  * Agent browser tools (§12.2): agents drive the same session browser the user watches in the
@@ -22,9 +22,7 @@ export const ref = z
 
 /** One line per tab, `*` marking the active one. */
 export function tabLines(tabs: BrowserTab[]): string {
-  return tabs
-    .map((t) => `${t.active ? "*" : " "} ${t.tabId} ${t.title || "(untitled)"} - ${t.url}`)
-    .join("\n");
+  return tabs.map((t) => `${t.active ? "*" : " "} ${tabText(t)}`).join("\n");
 }
 
 export const browserNavigate = defineTool({

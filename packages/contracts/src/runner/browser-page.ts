@@ -22,6 +22,36 @@ export function isAllowedBrowserUrl(raw: string): boolean {
   return BROWSER_URL_SCHEMES.has(url.protocol);
 }
 
+/** `C:\x`, `/x`, `./x`, `~/x`: a path on disk rather than an address. */
+const LOCAL_PATH = /^(?:[a-z]:[\\/]|\\|\/(?!\/)|\.{1,2}[\\/]|~[\\/])/i;
+
+/** What a typed address means as a URL: a bare `host[:port][/path]` is `http://`. */
+export function completeBrowserUrl(input: string): string {
+  const raw = input.trim();
+  const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(raw) && !/^[^/:]+:\d+(\/|$)/.test(raw);
+  return hasScheme ? raw : `http://${raw}`;
+}
+
+/**
+ * Why a session's browser refuses to open `input` (an address as typed or passed by an agent),
+ * or null when it may. The server and the runner both ask, so the rule holds with a runner that
+ * is older than the server too.
+ */
+export function browserUrlProblem(input: string): string | null {
+  const raw = input.trim();
+  if (raw === "") return "URL is empty";
+  if (/^(?:view-source:)?file:/i.test(raw) || LOCAL_PATH.test(raw)) {
+    return "The session browser doesn't open files from disk (file:// or a path). Serve the folder over HTTP instead (the project's dev server, or any static file server) and open its http://localhost:<port> address.";
+  }
+  const url = completeBrowserUrl(raw);
+  if (isAllowedBrowserUrl(url)) return null;
+  try {
+    return `URL scheme ${new URL(url).protocol} is not allowed`;
+  } catch {
+    return `Not a valid URL: ${raw.slice(0, 200)}`;
+  }
+}
+
 /** Runner-assigned tab id, unique within a session's browser context (`t1`, `t2`, ...). */
 export const BrowserTabId = z.string().min(1).max(100);
 export type BrowserTabId = z.infer<typeof BrowserTabId>;
@@ -62,9 +92,14 @@ export const BrowserPageChanges = z.object({
   openedTabs: z.array(BrowserTab).max(20).optional(),
   /** The tab closed itself. */
   closed: z.literal(true).optional(),
-  /** New console errors and uncaught page errors. */
+  /** The page crashed: the tab is of no use any more, a new one is needed. */
+  crashed: z.literal(true).optional(),
+  /** New console errors and uncaught page errors, with secret-looking values hidden. */
   errors: BrowserProblems.optional(),
-  /** Requests that failed or answered with an HTTP error (`POST http://... -> 500`). */
+  /**
+   * Requests that failed or answered with an HTTP error (`POST http://host/path -> 500`), without
+   * their query, fragment and credentials.
+   */
   failedRequests: BrowserProblems.optional(),
   /** File names of the downloads that started. */
   downloads: z.array(z.string().max(1_000)).max(10).optional(),

@@ -9,7 +9,7 @@ import type {
   RunnerCommandResult,
   Settings,
 } from "@codeden/contracts";
-import { BrowserAgentAction } from "@codeden/contracts";
+import { BrowserAgentAction, browserUrlProblem } from "@codeden/contracts";
 import { errorMessage, ServiceError } from "../errors";
 import { type RunnerDeps, runnerErrorCode, runnerForSession, toServiceError } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
@@ -32,6 +32,15 @@ export function isBrowserNotOpen(error: unknown): boolean {
     runnerErrorCode(error) === "not_found" ||
     (error instanceof ServiceError && error.code === "browser_not_open")
   );
+}
+
+/**
+ * Refuse an address the session browser may not open. The runner checks too, but one still
+ * draining after an update may know an older rule.
+ */
+function assertBrowserUrl(url: string | undefined): void {
+  const problem = url === undefined ? null : browserUrlProblem(url);
+  if (problem) throw new ServiceError(400, "invalid_url", problem);
 }
 
 /** Who opens a session's browser, which decides its engine when it has none yet. */
@@ -130,8 +139,9 @@ export class BrowserService {
     command: RunnerCommandOf<N>,
     timeoutMs = BROWSER_TIMEOUT_MS,
   ): Promise<RunnerCommandResult<N>> {
-    const { sessionId } = command as { sessionId: string };
+    const { sessionId, url } = command as { sessionId: string; url?: string };
     this.deps.repo.get(sessionId);
+    assertBrowserUrl(url);
     try {
       return await runnerForSession(this.deps, sessionId).request(command, timeoutMs);
     } catch (error) {
@@ -159,26 +169,35 @@ export class BrowserService {
 
   /**
    * The session's tabs, and the page dialogs waiting for an answer; `open: false` when it has no
-   * browser yet (never throws for that).
+   * browser yet (never throws for that). One whose last tab was closed counts as closed: opening
+   * it, or navigating, gives it a new tab.
    */
   async tabs(sessionId: string): Promise<BrowserTabsResponse> {
+    const state = await this.state(sessionId);
+    if (!state || state.tabs.length === 0) return { open: false, tabs: [] };
+    const { tabs, engine, dialogs } = state;
+    return {
+      open: true,
+      tabs,
+      engine: engine ?? "runner",
+      ...(dialogs?.length ? { dialogs } : {}),
+    };
+  }
+
+  /** What the runner has for the session, tabs or not; undefined when it has no browser. */
+  private async state(sessionId: string) {
     try {
-      const result = await this.command({ name: "browser.tabs.list", sessionId });
-      const { tabs, engine, dialogs } = result;
-      return {
-        open: true,
-        tabs,
-        engine: engine ?? "runner",
-        ...(dialogs?.length ? { dialogs } : {}),
-      };
+      return await this.command({ name: "browser.tabs.list", sessionId });
     } catch (error) {
-      if (isBrowserNotOpen(error)) return { open: false, tabs: [] };
+      if (isBrowserNotOpen(error)) return undefined;
       throw error;
     }
   }
 
   /** Open the browser if needed, then navigate the active tab. */
   async navigate(sessionId: string, url: string, tabId?: string, opts: OpenOptions = {}) {
+    // Refused before a browser opens for it.
+    assertBrowserUrl(url);
     if (!(await this.tabs(sessionId)).open) await this.open(sessionId, undefined, opts);
     return this.command({ name: "browser.navigate", sessionId, url, tabId });
   }
@@ -200,7 +219,7 @@ export class BrowserService {
   private async nativeRelay(sessionId: string): Promise<BrowserRelayEndpoint | undefined> {
     if (!this.host.available) return undefined;
     if (this.deps.settings && !this.deps.settings().desktop.nativeBrowser) return undefined;
-    if ((await this.tabs(sessionId)).open) return undefined;
+    if (await this.state(sessionId)) return undefined;
     try {
       return await this.host.attach(sessionId);
     } catch (error) {

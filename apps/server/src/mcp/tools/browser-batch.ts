@@ -17,6 +17,12 @@ import { browserHover } from "./browser-tabs";
 
 /** Most steps in one batch: a long form, not a whole test plan. */
 const MAX_STEPS = 25;
+/**
+ * Longest a whole batch may take. Agents' own limit for a tool call is 10 minutes
+ * (`toolTimeoutSec`), and a call cut off there says nothing about what was done.
+ */
+const DEADLINE_MINUTES = 4;
+export const BATCH_DEADLINE_MS = DEADLINE_MINUTES * 60_000;
 
 /** What a step does, by the tool that does it: a step takes that tool's own arguments. */
 const STEPS = {
@@ -85,8 +91,7 @@ const range = (from: number, to: number) =>
  */
 export const browserBatch = defineTool({
   name: "browser_batch",
-  description:
-    'Run several browser steps in one call, in order, e.g. fill in a form and submit it: [{"do":"type","ref":"e5","text":"Ada"},{"do":"select","ref":"e7","values":["Netherlands"]},{"do":"click","ref":"e9"},{"do":"snapshot"}]. Each step works like the browser tool of that name and waits for the page to settle. The first step that fails (or a wait that times out) stops the batch, and the result says which one and why. Use it when you already know the refs; end with a snapshot or find step to see the outcome.',
+  description: `Run several browser steps in one call, in order, e.g. fill in a form and submit it: [{"do":"type","ref":"e5","text":"Ada"},{"do":"select","ref":"e7","values":["Netherlands"]},{"do":"click","ref":"e9"},{"do":"snapshot"}]. Each step works like the browser tool of that name and waits for the page to settle. The first step that fails (or a wait that times out) stops the batch, and the result says which one and why. A batch has ${DEADLINE_MINUTES} minutes in all. Use it when you already know the refs; end with a snapshot or find step to see the outcome.`,
   roles: ["agent"],
   scope: "session",
   input: z.object({ steps: z.array(Step).min(1).max(MAX_STEPS), tabId }),
@@ -99,22 +104,57 @@ export const browserBatch = defineTool({
       throw new ToolError(`Nothing was done. Fix these steps:\n${wrong.join("\n")}`);
     }
     const done: string[] = [];
-    for (const [i, { step, args }] of planned.entries()) {
-      try {
-        if (ctx.signal?.aborted) throw new ToolError("the call was cancelled");
-        const result = await runStep(step.do, args, ctx);
-        done.push(`${i + 1}. ${result.replaceAll("\n", "\n   ")}`);
-      } catch (error) {
-        const reason = errorMessage(error).replace(/\.$/, "");
-        const skipped = i + 1 < steps.length ? [`Not run: ${range(i + 2, steps.length)}.`] : [];
-        throw new ToolError(
-          [...done, `${i + 1}. FAILED (${label(step)}): ${reason}.`, ...skipped].join("\n"),
-        );
+    const stop = stopSignal(ctx.signal);
+    try {
+      for (const [i, { step, args }] of planned.entries()) {
+        try {
+          const result = await unlessStopped(stop.signal, () => runStep(step.do, args, ctx));
+          done.push(`${i + 1}. ${result.replaceAll("\n", "\n   ")}`);
+        } catch (error) {
+          const reason = errorMessage(error).replace(/\.$/, "");
+          const failed = `${i + 1}. FAILED (${label(step)}): ${reason}.`;
+          const skipped = i + 1 < steps.length ? [`Not run: ${range(i + 2, steps.length)}.`] : [];
+          throw new ToolError([...done, failed, ...skipped].join("\n"));
+        }
       }
+      return done.join("\n");
+    } finally {
+      stop.clear();
     }
-    return done.join("\n");
   },
 });
+
+/** Stops a batch when its call is cancelled or its time is up, with the reason. */
+function stopSignal(call: AbortSignal): { signal: AbortSignal; clear: () => void } {
+  const controller = new AbortController();
+  const cancel = () => controller.abort("the call was cancelled");
+  const timer = setTimeout(
+    () => controller.abort(`the batch ran out of its ${DEADLINE_MINUTES} minutes`),
+    BATCH_DEADLINE_MS,
+  );
+  if (call.aborted) cancel();
+  else call.addEventListener("abort", cancel, { once: true });
+  return {
+    signal: controller.signal,
+    clear: () => {
+      clearTimeout(timer);
+      call.removeEventListener("abort", cancel);
+    },
+  };
+}
+
+/** The step's result, or the reason the batch stopped, whichever is first. */
+function unlessStopped<T>(signal: AbortSignal, step: () => Promise<T>): Promise<T> {
+  if (signal.aborted) return Promise.reject(new ToolError(`${signal.reason} before it`));
+  return new Promise((resolve, reject) => {
+    const stop = () =>
+      reject(new ToolError(`${signal.reason} while this step ran; it may still finish`));
+    signal.addEventListener("abort", stop, { once: true });
+    step()
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", stop));
+  });
+}
 
 async function runStep(
   name: StepName,

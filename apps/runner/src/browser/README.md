@@ -43,7 +43,9 @@ through CDP, and `BrowserSession` doesn't care which engine is underneath.
 `view-source:` and the browser's own pages are refused before anything opens. Agents' browser
 tools need no approval, so a `file://` page would hand them what the permission rules guard.
 
-`normalizeUrl` is enough on the runner engine, because only a navigation the runner makes over CDP
+The rule is `browserUrlProblem` in contracts. The server applies it first
+(`BrowserService`), so it also holds with a runner older than the server. `normalizeUrl` is enough
+on the runner engine, because only a navigation the runner makes over CDP
 can reach a local file. Checked against Edge 159 from pages at `http://`, `about:blank` and
 `data:`: links (plain, new tab, middle and Ctrl click), `location`, `window.open`, form actions,
 `<meta>` and header refreshes, HTTP redirects, frames and objects, `blob:` documents, `fetch`,
@@ -61,16 +63,28 @@ can reach a local file. Checked against Edge 159 from pages at `http://`, `about
    answered). Then the DOM gets another quiet moment if an answer came during the last one.
    Changes to inline styles don't count, because script-driven animations write them every frame.
 3. Caps: 1.5 s for a DOM that never rests, 3 s in all, 10 s for a navigation to reach its new page.
-   A page still waiting for a request or navigation then is reported as `loading`.
+   A page still waiting for a request or navigation then is reported as `loading`. An answer that
+   carries no page (204, 205) ends the wait for one, and so does an answered navigation that
+   hasn't reached its page after 2 s. After a 204, Playwright itself still waits for a page, so
+   actions on that tab fail, saying so, until it is reloaded.
 4. `changes` holds only what changed: address, title, opened tabs, the tab closing itself, new
-   console errors, failed requests, downloads. Requests a navigation cut short and favicons are
-   left out, and a failed request isn't listed again as the console line the browser writes for it.
+   console errors, failed requests, downloads, a crash. Requests a navigation cut short and
+   favicons are left out, and a failed request isn't listed again as the console line the browser
+   writes for it. Request addresses lose their query, fragment and credentials, and console text
+   goes through `redactAndCount`: these come with every result, asked for or not.
 
 All of it runs inside `dialogs.race`, so a dialog ends the wait at once.
 
 Measured on local pages (Edge 159, headless): a click with nothing to wait for 0.27 s (26 ms
 before settling), text that appears 150 ms after the click 0.45 s, a 700 ms request 0.99 s, a link
 0.45 s. A snapshot right after now shows the result in all of them.
+
+## Event handlers must not throw
+
+Every session's agents live in the runner's process, and an exception thrown from an event handler
+ends it. Pages keep opening, loading and closing while a session closes, so handlers use the tab
+maps directly (`page()`, `tab()` and `tabId()` throw once the session is closed) and catch what
+they start (`test/browser-close.test.ts`).
 
 ## Reading a big page
 

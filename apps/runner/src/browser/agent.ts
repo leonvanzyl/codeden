@@ -202,12 +202,14 @@ async function navigating(
   };
 }
 
-/** `browser.navigate`: open `url` in a tab. */
+/** `browser.navigate`: open `url` in a tab, or in a new one when the last tab was closed. */
 export async function navigate(
   session: BrowserSession,
   url: string,
   tabId?: string,
 ): Promise<ActionResult & { url: string; status: number | null }> {
+  normalizeUrl(url);
+  if (tabId === undefined && session.listTabs().length === 0) await session.openTab();
   const id = session.tabId(tabId);
   let status: number | null = null;
   const result = await navigating(session, id, async () => {

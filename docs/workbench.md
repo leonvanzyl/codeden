@@ -182,14 +182,14 @@ The runner launches one Chromium (your installed **Edge** or **Chrome**; Edge fi
 | `browser_snapshot` | An accessibility snapshot with element refs: the whole page, one element's part of it (`ref`), or its first levels (`depth`). On a very big page the biggest parts are folded |
 | `browser_find` | Search the page for elements by text, role or both |
 | `browser_click`, `browser_type`, `browser_press`, `browser_hover` | Act on a ref, or press a key or chord. Without a ref, `browser_type` types into whatever has focus |
-| `browser_batch` | Several steps in one call, such as filling in a form and submitting it. The first step that fails stops it, and the result says which one and why |
+| `browser_batch` | Several steps in one call, such as filling in a form and submitting it. The first step that fails stops it, and the result says which one and why. It has 4 minutes in all |
 | `browser_tabs` | List, open, switch and close tabs; back, forward and reload |
 | `browser_mouse` | Click, hover, drag or scroll at a point, for canvases, maps, drag handles and sliders that have no useful ref. Points are the page's CSS pixels from the top-left corner of the visible area: the pixels of a viewport `browser_screenshot`, not of a `fullPage` or element (`ref`) one. Points outside the visible area are refused |
 | `browser_select` | Choose options of a `<select>` menu by its label or value (several on a multiple select), with the page's usual change events. A native menu opens in a popup no click or screenshot can reach |
 | `browser_upload` | Upload files: set them on a file input, or click an upload button or drop zone and answer the file chooser it opens. Files must be in the session's working folder, the temp folder or its own artifacts (on a sandboxed runner, its working folder); secrets files (`.env`, keys, credentials) are refused |
 | `browser_dialog` | Answer the page's alert, confirm or prompt (OK or Cancel, and the prompt's text) |
 | `browser_screenshot` | Viewport, full page or one element; `share: true` posts it to the chat. Of a page taller than 3,000 px the agent sees the top; the saved file has all of it |
-| `browser_logs` | Console and network entries, or only errors and failed requests (`level`) |
+| `browser_logs` | Console and network entries, or only errors and failed requests (`level`). Values that look like secrets are hidden |
 | `browser_wait` | For a selector, text or network idle |
 | `browser_evaluate` | Run a small JavaScript expression (5 s timeout, size-capped result) |
 | `browser_open_dev_server` | Open `localhost:<port>`, or the only running dev server |
