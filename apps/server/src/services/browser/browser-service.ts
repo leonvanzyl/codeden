@@ -2,7 +2,6 @@ import type {
   BrowserHostClientMessage,
   BrowserOpenResponse,
   BrowserRelayEndpoint,
-  BrowserTab,
   BrowserTabsResponse,
   DevServer,
   RunnerCommandName,
@@ -82,6 +81,7 @@ export class BrowserService {
         cmd.tabId &&
         [
           "browser.click",
+          "browser.hover",
           "browser.mouse",
           "browser.type",
           "browser.press",
@@ -104,16 +104,21 @@ export class BrowserService {
   }
 
   /** Open a dev server for an agent: a new tab, or the first tab of a browser it opens. */
-  agentOpenDevServer(sessionId: string, port: number, path?: string): Promise<{ tab: BrowserTab }> {
+  agentOpenDevServer(
+    sessionId: string,
+    port: number,
+    path?: string,
+  ): Promise<RunnerCommandResult<"browser.devServer">> {
     return this.agentActivity.track(sessionId, "navigate", async () => {
       if ((await this.tabs(sessionId)).open) {
         return this.command({ name: "browser.devServer", sessionId, port, path });
       }
       const url = `http://localhost:${port}${path ?? "/"}`;
-      const { tabs } = await this.open(sessionId, url, { native: true });
+      const { dialog, changes } = await this.navigate(sessionId, url, undefined, { native: true });
+      const { tabs } = await this.tabs(sessionId);
       const tab = tabs.find((t) => t.active) ?? tabs[0];
       if (!tab) throw new ServiceError(500, "browser_error", "The browser opened without a tab");
-      return { tab };
+      return { tab, ...(dialog ? { dialog } : {}), ...(changes ? { changes } : {}) };
     });
   }
 

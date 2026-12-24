@@ -8,9 +8,11 @@ import type {
 import type { BrowserContext, CDPSession, Dialog, Page } from "playwright-core";
 import { CommandError } from "../errors";
 import { DialogKeeper } from "./dialogs";
+import { failNavigation, isDownload } from "./failure";
 import { InputForwarder } from "./input";
 import { BrowserLogs } from "./logs";
 import { type FrameStream, Screencast } from "./screencast";
+import { IDLE_TAB, isMainFrame, type TabStatus, watchTabStatus } from "./tab-status";
 import { normalizeUrl } from "./urls";
 import {
   deviceMetricsParams,
@@ -26,8 +28,13 @@ export interface BrowserSessionOptions {
   context: BrowserContext;
   viewport: ViewportMetrics;
   stream: (data: RunnerStream) => void;
-  /** Default timeout for navigation and agent actions. */
+  /** Timeout for navigations, waits, snapshots and screenshots. */
   timeoutMs: number;
+  /**
+   * How long an agent's action waits for its element to be visible, enabled and uncovered.
+   * Default `ACTION_TIMEOUT_MS`.
+   */
+  actionTimeoutMs?: number;
   /**
    * `native`: the tabs are the desktop app's views behind its CDP relay (§17 Phase 2). Their
    * size follows the desktop panel, so the session never emulates a viewport. Default `runner`.
@@ -39,12 +46,21 @@ export interface BrowserSessionOptions {
   dialogTimeoutMs?: number;
 }
 
+/**
+ * Much shorter than a navigation: an element that is still covered or disabled after this long
+ * usually stays so, and the agent does better knowing why than waiting.
+ */
+export const ACTION_TIMEOUT_MS = 5_000;
+
 /** Native tabs that close within this long of each other count as one disconnect. */
 const NATIVE_CLOSE_SETTLE_MS = 100;
 /** How long a measured native view size is trusted for mapping a viewer's pointer input. */
 const NATIVE_MEASURE_MS = 1_000;
 /** Screencast frame cap for native views: their size is the desktop panel's, up to 4K-class. */
 const nativeFrame = () => framePixels(fitViewport({ width: 3840, height: 2400 }));
+
+/** Reading a title gives up after this long: it is a detail, and the page may be busy. */
+const TITLE_TIMEOUT_MS = 500;
 
 /** Measuring a native view gives up after this long (the page may be stuck in a script). */
 const NATIVE_MEASURE_TIMEOUT_MS = 2_000;
@@ -62,9 +78,18 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 interface TabState {
   tabId: string;
   page: Page;
+  status: TabStatus;
+  /** The last address that didn't load: what the browser's own error page stands for. */
+  failedUrl?: string;
   cdp?: Promise<CDPSession>;
   /** Settles once the session's viewport is emulated on the tab. */
   sized: Promise<void>;
+}
+
+/** A tab's address; where a page didn't load, the one it stands for instead of the error page's. */
+function urlOf({ page, failedUrl }: TabState): string {
+  const url = page.url();
+  return url.startsWith("chrome-error:") ? (failedUrl ?? "about:blank") : url;
 }
 
 /**
@@ -94,6 +119,7 @@ export class BrowserSession {
   private measuredAt = 0;
   private lastPublished = "";
   readonly timeoutMs: number;
+  readonly actionTimeoutMs: number;
   private readonly disconnect: (() => Promise<void>) | undefined;
 
   constructor(opts: BrowserSessionOptions) {
@@ -102,9 +128,10 @@ export class BrowserSession {
     this.viewport = opts.viewport;
     this.stream = opts.stream;
     this.timeoutMs = opts.timeoutMs;
+    this.actionTimeoutMs = opts.actionTimeoutMs ?? ACTION_TIMEOUT_MS;
     this.engine = opts.engine ?? "runner";
     this.disconnect = opts.disconnect;
-    this.context.setDefaultTimeout(opts.timeoutMs);
+    this.context.setDefaultTimeout(this.actionTimeoutMs);
     this.context.setDefaultNavigationTimeout(opts.timeoutMs);
     this.screencast = new Screencast(opts.sessionId, (frame: FrameStream) => this.stream(frame));
     this.dialogs = new DialogKeeper({
@@ -122,7 +149,15 @@ export class BrowserSession {
     void this.screencast.setFrameSize(frame, this.viewport);
     // Pages opened by the page itself (popups, target=_blank) become tabs too.
     this.context.on("page", (page) => {
-      if (!this.byPage.has(page)) this.register(page, false);
+      // The browser's own pages (Edge opens its downloads list) are no tabs of the session.
+      if (/^(?:edge|chrome|devtools):/.test(page.url())) void page.close().catch(() => undefined);
+      else if (!this.byPage.has(page)) this.register(page, false);
+      // The shown tab stays in front: one behind another draws about once a second, and every
+      // click waits for its element to be drawn in the same place twice.
+      if (!this.native && this.activeTabId)
+        void this.page()
+          .bringToFront()
+          .catch(() => undefined);
     });
     // A relay announces the views the app already has (the runner reconnected).
     for (const page of this.context.pages()) if (!this.byPage.has(page)) this.register(page, true);
@@ -142,22 +177,25 @@ export class BrowserSession {
   }
 
   listTabs(): BrowserTab[] {
-    return [...this.tabs.values()].map(({ tabId, page }) => ({
-      tabId,
-      url: page.url(),
-      title: this.titles.get(tabId) ?? "",
-      active: tabId === this.activeTabId,
+    return [...this.tabs.values()].map((state) => ({
+      tabId: state.tabId,
+      url: urlOf(state),
+      title: this.titles.get(state.tabId) ?? "",
+      active: state.tabId === this.activeTabId,
+      ...state.status,
     }));
   }
 
   /** Open a new tab (optionally at `url`) and make it active. */
   async openTab(url?: string): Promise<BrowserTab> {
     this.assertOpen();
+    // Refused before the tab opens, so a bad address leaves no empty tab behind.
+    if (url) normalizeUrl(url);
     const page = await this.context.newPage();
     const state = this.byPage.get(page) ?? this.register(page, true);
     await this.activate(state.tabId);
     if (url) await this.navigate(url, state.tabId);
-    return this.tabInfo(state.tabId);
+    return this.tab(state.tabId);
   }
 
   async closeTab(tabId: string): Promise<void> {
@@ -189,23 +227,39 @@ export class BrowserSession {
 
   async navigate(url: string, tabId?: string): Promise<{ url: string; status: number | null }> {
     const { tabId: id, page } = this.tabState(tabId);
-    const response = await this.dialogs.whileNavigating(id, () =>
-      page.goto(normalizeUrl(url), { waitUntil: "domcontentloaded" }),
-    );
+    const target = normalizeUrl(url);
+    const response = await this.dialogs
+      .whileNavigating(id, () => page.goto(target, { waitUntil: "domcontentloaded" }))
+      .catch(async (error: unknown) => {
+        // A file to download never becomes a page: the tab stays where it is.
+        if (isDownload(error)) return null;
+        return failNavigation(page, `open ${target}`, error);
+      });
     await this.refreshTitle(page);
-    return { url: page.url(), status: response?.status() ?? null };
+    return { url: this.tab(id).url, status: response?.status() ?? null };
   }
 
   async history(action: "back" | "forward" | "reload", tabId?: string): Promise<string> {
     const { tabId: id, page } = this.tabState(tabId);
     const options = { waitUntil: "domcontentloaded" as const };
-    await this.dialogs.whileNavigating(id, async () => {
-      if (action === "back") await page.goBack(options);
-      else if (action === "forward") await page.goForward(options);
-      else await page.reload(options);
-    });
+    await this.dialogs
+      .whileNavigating(id, async () => {
+        if (action === "back") await page.goBack(options);
+        else if (action === "forward") await page.goForward(options);
+        else await page.reload(options);
+      })
+      .catch((error: unknown) =>
+        failNavigation(page, action === "reload" ? "reload the page" : `go ${action}`, error),
+      );
     await this.refreshTitle(page);
-    return page.url();
+    return this.tab(id).url;
+  }
+
+  /** Stop loading a tab: a navigation waiting for it ends as `navigation_aborted`. */
+  async stop(tabId?: string): Promise<string> {
+    const state = this.tabState(tabId);
+    await (await this.cdp(state)).send("Page.stopLoading");
+    return urlOf(state);
   }
 
   /**
@@ -281,10 +335,7 @@ export class BrowserSession {
    * were, for reopening them in the runner's Chromium; the session is closed.
    */
   markDisconnected(): BrowserHandoffTab[] {
-    const tabs = [...this.tabs.values()].map(({ tabId, page }) => ({
-      url: page.url(),
-      active: tabId === this.activeTabId,
-    }));
+    const tabs = this.listTabs().map(({ url, active }) => ({ url, active }));
     this.disconnected = true;
     this.closed = true;
     this.dialogs.dispose();
@@ -296,16 +347,25 @@ export class BrowserSession {
 
   private register(page: Page, quiet: boolean): TabState {
     const tabId = `t${this.nextTab++}`;
-    const state: TabState = { tabId, page, sized: Promise.resolve() };
+    const state: TabState = { tabId, page, status: IDLE_TAB, sized: Promise.resolve() };
     this.tabs.set(tabId, state);
     this.byPage.set(page, state);
     this.logs.attach(page, tabId);
     state.sized = this.emulate(state);
     void this.dialogs.watchClosing(tabId, this.cdp(state));
+    void watchTabStatus(this.cdp(state), (status) => {
+      state.status = status;
+      this.publishTabs();
+    });
     page.on("framenavigated", (frame) => {
       if (frame === page.mainFrame()) void this.refreshTitle(page);
     });
     page.on("load", () => void this.refreshTitle(page));
+    page.on("requestfailed", (request) => {
+      if (request.isNavigationRequest() && isMainFrame(request, page)) {
+        state.failedUrl = request.url();
+      }
+    });
     page.on("close", () => {
       // A dropped relay closes every native tab at once: wait a moment to tell that apart
       // from a tab really closing, so the tabs can still be reopened elsewhere.
@@ -339,6 +399,21 @@ export class BrowserSession {
       page && !this.closed ? (this.byPage.get(page) ?? this.register(page, false)) : null;
     if (state) this.dialogs.opened(state.tabId, dialog);
     else void dialog.dismiss().catch(() => undefined);
+  }
+
+  /**
+   * A tab's title as its page has it now, which the tab list takes over (a script can change it
+   * without a navigation). A page that doesn't answer keeps its last one.
+   */
+  async readTitle(tabId: string): Promise<string> {
+    const { page } = this.tabState(tabId);
+    const known = this.titles.get(tabId) ?? "";
+    const title = await withTimeout(page.title(), TITLE_TIMEOUT_MS).catch(() => known);
+    if (title !== known && this.tabs.has(tabId)) {
+      this.titles.set(tabId, title);
+      this.publishTabs();
+    }
+    return title;
   }
 
   private async refreshTitle(page: Page): Promise<void> {
@@ -448,7 +523,8 @@ export class BrowserSession {
     return state.cdp;
   }
 
-  private tabInfo(tabId: string): BrowserTab {
+  /** A tab as the panel lists it. */
+  tab(tabId: string): BrowserTab {
     const tab = this.listTabs().find((t) => t.tabId === tabId);
     if (!tab) throw new CommandError("not_found", `No tab ${tabId}`);
     return tab;

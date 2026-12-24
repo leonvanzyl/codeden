@@ -2,12 +2,11 @@ import type {
   BrowserCookie,
   BrowserHandoffTab,
   BrowserRelayEndpoint,
-  BrowserTab,
   RunnerStream,
 } from "@codeden/contracts";
 import { CommandError } from "../errors";
 import { isAlive, killTree } from "../process/tree";
-import { DEFAULT_EVALUATE_GUARD, type EvaluateGuard } from "./agent";
+import { DEFAULT_EVALUATE_GUARD, type EvaluateGuard, openInNewTab } from "./agent";
 import { type LaunchedBrowser, type LaunchOptions, launchChromium } from "./launcher";
 import { connectRelay, type RelayConnection, toPlaywrightCookies } from "./relay";
 import { BrowserSession } from "./session";
@@ -22,8 +21,10 @@ export interface BrowserManagerOptions extends LaunchOptions {
    * After that a reopened session browser keeps its last viewport.
    */
   viewport?: { width: number; height: number; deviceScaleFactor?: number };
-  /** Default timeout for navigation and agent actions. Default 30s. */
+  /** Timeout for navigations, waits, snapshots and screenshots. Default 30s. */
   timeoutMs?: number;
+  /** How long an agent's action waits for its element. Default `ACTION_TIMEOUT_MS`. */
+  actionTimeoutMs?: number;
   evaluate?: Partial<EvaluateGuard>;
   /** Replace the launcher (tests). */
   launch?: (opts: LaunchOptions) => Promise<LaunchedBrowser>;
@@ -114,9 +115,8 @@ export class BrowserManager {
   }
 
   /** Open a local dev server in a new tab of the session. */
-  async openDevServer(sessionId: string, port: number, path = "/"): Promise<BrowserTab> {
-    const session = await this.ensureSession(sessionId);
-    return session.openTab(devServerUrl(port, path));
+  async openDevServer(sessionId: string, port: number, path = "/") {
+    return openInNewTab(await this.ensureSession(sessionId), devServerUrl(port, path));
   }
 
   /** Set a session's viewport (clamped) and remember it for when its browser reopens. */
@@ -219,6 +219,7 @@ export class BrowserManager {
       viewport,
       stream: this.opts.stream,
       timeoutMs: this.opts.timeoutMs ?? 30_000,
+      actionTimeoutMs: this.opts.actionTimeoutMs,
     });
     this.sessions.set(sessionId, session);
     return session;
@@ -236,6 +237,7 @@ export class BrowserManager {
       viewport: fitViewport(this.opts.viewport ?? DEFAULT_VIEWPORT),
       stream: this.opts.stream,
       timeoutMs: this.opts.timeoutMs ?? 30_000,
+      actionTimeoutMs: this.opts.actionTimeoutMs,
       engine: "native",
       disconnect: () => browser.close(),
     });
