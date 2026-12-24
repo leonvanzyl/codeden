@@ -165,6 +165,8 @@ describe("an old project", () => {
     writeFileSync(join(path, "run.sh"), "#!/bin/sh\n");
     writeFileSync(join(path, "gone.txt"), "only staged\n");
     git(path, "add", "run.sh", "gone.txt");
+    // On disk for Linux and macOS; Windows keeps it only in the index.
+    chmodSync(join(path, "run.sh"), 0o755);
     git(path, "update-index", "--chmod=+x", "run.sh");
     git(path, "update-index", "--split-index");
     renameSync(join(path, "gone.txt"), join(env.home, "gone.txt"));

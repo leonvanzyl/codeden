@@ -25,7 +25,8 @@ afterEach(() => removeTree(dir));
 
 const HOUR = 60 * 60_000;
 const since = Date.now() - 10 * 60_000;
-const folder = "C:\\home\\factory-apps\\1a2b";
+const folder =
+  process.platform === "win32" ? "C:\\home\\factory-apps\\1a2b" : "/home/me/factory-apps/1a2b";
 const node = "C:\\Program Files\\nodejs\\node.exe";
 const row = (pid: number, ppid: number, after: number, more: Partial<Row> = {}): Row => {
   const exe = more.exe ?? node;
@@ -95,7 +96,7 @@ it("ends what the app started, and nobody else's program", async () => {
     row(307, 200, 54_000, { exe: "C:\\db\\redis-server.exe" }),
     // Run by a person in that very folder, from their terminal.
     row(400, 1, -90_000, { exe: "C:\\apps\\WindowsTerminal.exe" }),
-    row(401, 400, 60_000, { commandLine: `node ${folder}\\server.mjs` }),
+    row(401, 400, 60_000, { commandLine: `node ${join(folder, "server.mjs")}` }),
   ];
   const { round, ended } = computer([...ours, ...theirs]);
   expect(await endEarlier(dir, { round })).toEqual([]);
@@ -108,7 +109,7 @@ it("only tells of what may be the app's: a file of it that is open proves nothin
   // A person's program, whose terminal has closed, with a file of the app's folder open.
   const typora = row(302, 999, 40_000, {
     exe: "C:\\apps\\Typora.exe",
-    commandLine: `Typora.exe ${folder}\\README.md`,
+    commandLine: `Typora.exe ${join(folder, "README.md")}`,
   });
   writeRecord(file, record());
   const first = computer([typora]);
