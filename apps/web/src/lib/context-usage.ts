@@ -45,12 +45,12 @@ export function contextReading(
 export const CONTEXT_TEXT: Record<ContextLevel, string> = {
   ok: "text-muted-foreground",
   warning: "text-status-waiting",
-  critical: "text-destructive",
+  critical: "text-status-failed",
 };
 
-/** Bar colour per level. */
+/** Bar colour per level. Neutral while there is room: amber is the accent and the warning. */
 export const CONTEXT_BAR: Record<ContextLevel, string> = {
-  ok: "bg-primary",
+  ok: "bg-muted-foreground",
   warning: "bg-status-waiting",
-  critical: "bg-destructive",
+  critical: "bg-status-failed",
 };

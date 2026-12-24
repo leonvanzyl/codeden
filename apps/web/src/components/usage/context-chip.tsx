@@ -90,7 +90,7 @@ export function SessionContextChip({
           data-level={reading.level}
           aria-label={`Context ${reading.percent}% full`}
           className={cn(
-            "inline-flex h-6 items-center gap-1.5 rounded-md border border-border/80 px-2 text-2xs whitespace-nowrap tabular-nums hover:border-primary/40",
+            "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-2xs whitespace-nowrap tabular-nums hover:bg-accent/60",
             CONTEXT_TEXT[reading.level],
             className,
           )}
