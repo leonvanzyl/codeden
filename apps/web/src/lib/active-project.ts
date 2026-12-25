@@ -6,7 +6,7 @@ import { useLayoutStore } from "@/stores/layout";
 import { useSnapshotData } from "./queries";
 
 /** The project on screen: the page's own, or the open session's. */
-function useProjectOnScreen(): string | null {
+export function useProjectOnScreen(): string | null {
   const { projectId, sessionId } = useParams({ strict: false }) as {
     projectId?: string;
     sessionId?: string;
