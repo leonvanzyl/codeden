@@ -175,6 +175,7 @@ export class PrFeedbackService {
 
   private async onEvents(events: RawEventEnvelope[]): Promise<void> {
     if (!this.deps.settings().sessions.prFeedback) return;
+    const late = linkedLate(events, (id) => this.deps.repo.find(id)?.session);
     for (const event of events) {
       if (!PR_EVENTS.has(event.type)) continue;
       const { pr } = event.payload as { pr: GithubPr };
@@ -182,8 +183,7 @@ export class PrFeedbackService {
       if (feedback.length === 0) continue;
       const found = pr.sessionId ? this.deps.repo.find(pr.sessionId) : undefined;
       if (!found || !receivesPrFeedback(found.session)) continue;
-      const late = linkedLate(event, found.session);
-      for (const item of feedback) await this.deliver(found.session, pr, item, late);
+      for (const item of feedback) await this.deliver(found.session, pr, item, late.has(pr.id));
     }
   }
 

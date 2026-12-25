@@ -22,7 +22,7 @@ CodeDen polls instead of using webhooks (a local app can't receive them):
 - **Interval:** every 15 seconds while a session's PR is open, every 60 seconds otherwise, with backoff on errors and a pause until the reset when you hit a rate limit.
 - A new session on the head branch of an open, unlinked PR gets linked within a few seconds.
 - **A pull request an agent opens itself** (`gh pr create`, from any branch) is linked to its session too: it shows up in your inbox and on the session like one opened with `create_pull_request`. Only PRs in the project's own repository are linked, not those an agent opens on a fork or another repository.
-- **A session with several pull requests** gets an inbox item for each, and is marked done when the last open one merges.
+- **A session with several pull requests** gets an inbox item for each, and is marked done when none is open any more and one has merged. If the session works on an issue, that has to be one from its own branch or one that names the issue ("Fixes #12"), so a side fix doesn't end it.
 - `CODEDEN_GITHUB_SYNC=0` turns polling off.
 
 Sync produces events that the rest of CodeDen reacts to: `issue.opened`, `issue.labeled`, `issue.commented`, `issue.updated`, `pr.opened`, `pr.updated`, `pr.review_requested`, `pr.checks_passed`, `pr.checks_failed`, `pr.merged`, `pr.closed` and `review.submitted`. They feed [notices](orchestration.md#notices), [automation triggers](automations.md#triggers) and the [factory loop](software-factory.md). The very first import is silent, so connecting an existing repository doesn't flood your PM.
@@ -55,7 +55,7 @@ When a session's PR is open, out of draft and its checks have passed (or it has 
 
 When a session's PR is merged, CodeDen:
 
-1. stops the session's provider if it's idle and marks the session **completed**;
+1. stops the session's provider and marks the session **completed**, unless it's still working, has queued messages or has another PR open;
 2. comments "Resolved by #N" on the linked issues.
 
 In **Manual** and **Assisted** projects, nothing is ever merged without you. Automatic merges only happen in the experimental [factory modes](software-factory.md) with auto-merge turned on, only for work from trusted authors, and only after every merge check passes.

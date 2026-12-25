@@ -2,7 +2,15 @@ import type { GithubIssue, GithubPr, Session } from "@codeden/contracts";
 import { and, desc, eq, gte, inArray, isNull, lte, or } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { rowToSession } from "../../db/rows";
-import { githubIssues, githubPrs, githubSyncState, items, sessions, turns } from "../../db/schema";
+import {
+  githubIssues,
+  githubPrs,
+  githubSyncState,
+  items,
+  queuedMessages,
+  sessions,
+  turns,
+} from "../../db/schema";
 import type { RanCommand } from "./pr-origin";
 import { rowToIssue, rowToPr } from "./rows";
 
@@ -85,16 +93,31 @@ export class GithubStore {
       .map(rowToSession);
   }
 
-  /** A session's open and draft PRs, newest first. */
-  openPrsOf(projectId: string, sessionId: string): GithubPr[] {
-    return this.prs(projectId, "open")
-      .filter((pr) => pr.sessionId === sessionId)
-      .sort((a, b) => b.number - a.number);
+  /** A session's PRs in the project, in any state, newest first. */
+  prsOf(projectId: string, sessionId: string): GithubPr[] {
+    return this.db
+      .select()
+      .from(githubPrs)
+      .where(and(eq(githubPrs.sessionId, sessionId), eq(githubPrs.projectId, projectId)))
+      .orderBy(desc(githubPrs.number))
+      .all()
+      .map(rowToPr);
+  }
+
+  /** Whether messages wait for the session's turn to end. */
+  hasQueuedMessages(sessionId: string): boolean {
+    const row = this.db
+      .select({ id: queuedMessages.id })
+      .from(queuedMessages)
+      .where(eq(queuedMessages.sessionId, sessionId))
+      .get();
+    return row !== undefined;
   }
 
   /**
-   * The shell commands these sessions (their subagents included) ran at some point between two
-   * instants, and that ended. Only sessions with a turn running then are read, not every item.
+   * The shell commands of these sessions (their subagents included) that were running at some
+   * point between two instants, those that haven't ended included. Only sessions with a turn
+   * running then are read, not every item.
    */
   commandsDuring(sessionIds: string[], from: string, to: string): RanCommand[] {
     const active = this.db
@@ -118,9 +141,8 @@ export class GithubStore {
             active.map((s) => s.id),
           ),
           eq(items.kind, "tool_call"),
-          inArray(items.status, ["completed", "failed", "cancelled"]),
           lte(items.createdAt, to),
-          gte(items.updatedAt, from),
+          or(eq(items.status, "in_progress"), gte(items.updatedAt, from)),
         ),
       )
       .all()

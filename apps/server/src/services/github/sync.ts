@@ -235,7 +235,7 @@ export class GithubSync {
       { type: "github.synced", sessionId: null, payload: { projectId, issues, prs } },
       ...linked,
     ]);
-    for (const pr of prs) this.lookups.take(pr);
+    this.lookups.take(prNodes);
     state.since = maxUpdated(listed, state.since);
     // On GitHub's clock when possible: items created after this are new, not imported.
     state.baselineAt = state.since ?? new Date(this.now()).toISOString();
@@ -324,7 +324,7 @@ export class GithubSync {
     if (stale()) return;
     if (fresh.length > 0) this.deps.events.append(fresh);
     // Counted once stored, so a poll that fails halfway looks again.
-    for (const { node } of fetched) this.lookups.take(node);
+    this.lookups.take(fetched);
   }
 
   private issueOf(projectId: string, raw: RestIssue): GithubIssue {

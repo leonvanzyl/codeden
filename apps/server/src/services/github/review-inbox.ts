@@ -26,11 +26,11 @@ export class PrReviewInbox {
   constructor(private readonly deps: { inbox: InboxService; repo: SessionRepo }) {}
 
   onEvents(events: RawEventEnvelope[]): void {
+    const late = linkedLate(events, (id) => this.deps.repo.find(id)?.session);
     for (const e of events) {
       if (!e.type.startsWith("pr.")) continue;
       const { pr } = e.payload as { pr: GithubPr };
-      if (!pr.sessionId) continue;
-      this.apply(pr, linkedLate(e, this.deps.repo.find(pr.sessionId)?.session));
+      if (pr.sessionId) this.apply(pr, late.has(pr.id));
     }
   }
 

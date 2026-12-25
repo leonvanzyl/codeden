@@ -106,6 +106,16 @@ describe("PR feedback for sessions the user started", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("doesn't send the state a PR linked long after it was opened was already in", async () => {
+    env.gh.addPr("codeden/task-1", { createdAt: "2026-11-07T11:00:00Z" });
+    await sync();
+    env.addSession({ branch: "codeden/task-1", createdAt: "2026-11-07T10:00:00Z" });
+    failChecks("sha-2");
+    await sync();
+    expect(env.events.map((e) => e.type)).toContain("pr.checks_failed");
+    expect(sent).toEqual([]);
+  });
+
   it("passes on requested changes and merge conflicts", async () => {
     await userSessionWithPr();
     env.gh.touch(1, (i) => {

@@ -1,5 +1,5 @@
 import type { GithubPr, ItemOf, RawEventEnvelope, Session } from "@codeden/contracts";
-import { pullRequestCommands } from "@codeden/providers";
+import { type PullRequestCommand, pullRequestCommands } from "@codeden/providers";
 import { isFactorySession } from "../factory/starter";
 import type { FetchedPr } from "./graphql";
 import type { GithubStore } from "./store";
@@ -12,25 +12,23 @@ import type { GithubStore } from "./store";
 /** How far this machine's clock and the forge's may be apart. */
 const CLOCK_SKEW_MS = 60_000;
 
-/** A shell command of a session, and when it ran. */
+/** A shell command of a session, finished or still running. */
 export interface RanCommand {
   sessionId: string;
   item: Extract<ItemOf<"tool_call">, { toolKind: "command" }>;
 }
 
 /**
- * The session that opened `pr`, or null. Text in a transcript is never enough, because an issue,
- * a web page or someone else's pull request can put any text there. All of this must hold:
+ * The session that opened `pr`, or null. A missing link is a small nuisance; a wrong one ends
+ * another session's work, so anything unclear links nothing. Text in a transcript is never enough,
+ * because an issue, a web page or someone else's pull request can put any text there:
  *
- * - the account CodeDen uses opened it, and it is still open;
- * - the forge says it was created while a command of the session was running, so a command that
- *   only shows an existing pull request (or is told that one already exists) never counts;
- * - that command opens a pull request, and names this one's head branch or, when it names no
- *   branch, printed its exact URL;
- * - exactly one session qualifies.
- *
- * Only agent sessions count (a merge ends the session), and not the factory's: it finds its
- * builders' pull requests by their branch, and must not take up another one.
+ * - the account CodeDen uses opened it, it is still open, and the forge says when;
+ * - exactly one of the project's sessions, of any kind, ran a command around then that may have
+ *   opened it (`mayOpen`), so a second session that tried the same one means no link;
+ * - one of that session's commands proves it (`proves`);
+ * - that session is an agent's (a merge ends the session), and not the factory's, which finds its
+ *   builders' pull requests by their branch and must not take up another one.
  */
 export function openingSession(
   store: GithubStore,
@@ -40,34 +38,61 @@ export function openingSession(
   if (node.state !== "OPEN" || !viewer) return null;
   if (node.author?.login.toLowerCase() !== viewer.toLowerCase()) return null;
   const created = Date.parse(node.createdAt);
-  const sessions = store
-    .projectSessions(projectId)
-    .filter(
-      (s) => s.role === "agent" && !isFactorySession(s) && Date.parse(s.createdAt) <= created,
-    );
+  const sessions = new Map(store.projectSessions(projectId).map((s) => [s.id, s]));
   const found = store
     .commandsDuring(
-      sessions.map((s) => s.id),
+      [...sessions.keys()],
       new Date(created - CLOCK_SKEW_MS).toISOString(),
       new Date(created + CLOCK_SKEW_MS).toISOString(),
     )
-    .filter(({ item }) => opens(item, node));
-  const ids = new Set(found.map((c) => c.sessionId));
-  return ids.size === 1 ? ([...ids][0] ?? null) : null;
+    .flatMap(({ sessionId, item }) =>
+      pullRequestCommands(item.command)
+        .filter((command) => mayOpen(command, node))
+        .map((command) => ({ sessionId, item, command })),
+    );
+  const session = sessions.get(found[0]?.sessionId ?? "");
+  if (!session || found.some((f) => f.sessionId !== session.id)) return null;
+  if (session.role !== "agent" || isFactorySession(session)) return null;
+  if (Date.parse(session.createdAt) > created) return null;
+  return found.some((f) => proves(f.item, f.command, node, session)) ? session.id : null;
 }
 
-/** The command opens a pull request, and it is this one. */
-function opens(item: RanCommand["item"], pr: { url: string; headRefName: string }): boolean {
-  const repo = ownerAndRepo(pr.url.replace(/\/pulls?\/\d+$/, ""));
-  return pullRequestCommands(item.command).some((c) => {
-    if (c.repo && ownerAndRepo(c.repo) !== repo) return false;
-    return c.head ? c.head === pr.headRefName : printed(item.output?.text ?? "", pr.url);
-  });
+type OpenedPr = Pick<FetchedPr["node"], "url" | "headRefName">;
+
+/** Nothing the command names says it is another pull request. */
+function mayOpen(command: PullRequestCommand, pr: OpenedPr): boolean {
+  const repo = address(pr.url.replace(/\/pulls?\/\d+$/, ""));
+  if (command.repo && !`/${repo}`.endsWith(`/${address(command.repo)}`)) return false;
+  return !command.head || command.head === pr.headRefName;
 }
 
-/** `owner/repo` of a repository's address or name, whatever host or folder comes before it. */
-function ownerAndRepo(repo: string): string {
-  return repo.toLowerCase().split("/").slice(-2).join("/");
+/**
+ * The command printed this pull request's URL; or it succeeded and names its head branch, in this
+ * repository: by name, or by staying in the folder the session works in.
+ */
+function proves(
+  item: RanCommand["item"],
+  command: PullRequestCommand,
+  pr: OpenedPr,
+  session: Session,
+): boolean {
+  if (printed(item.output?.text ?? "", pr.url)) return true;
+  if (item.status !== "completed" || item.exitCode) return false;
+  const root = folder(session.worktreePath ?? session.cwd);
+  const here = [item.cwd ?? root, ...command.moves].every((f) => folder(f) === root);
+  return command.head === pr.headRefName && (command.repo !== null || here);
+}
+
+const folder = (path: string) => path.replace(/(?<=.)[\\/]+$/, "");
+
+/** `host/owner/repo` of a repository's address, or as much of it as its name gives. */
+function address(repo: string): string {
+  return repo
+    .toLowerCase()
+    .replace(/^[a-z+]+:\/\//, "")
+    .replace(/^[^/@]*@/, "")
+    .replace(":", "/")
+    .replace(/(\.git)?\/*$/, "");
 }
 
 /** `url` is in `text`, and isn't the start of a longer one (`/pull/7` in `/pull/71`). */
@@ -94,8 +119,11 @@ export class PrLookups {
     return this.passed(pr) > (this.taken.get(pr.url) ?? 0);
   }
 
-  take(pr: { url: string; createdAt: string | null }): void {
-    this.taken.set(pr.url, this.passed(pr));
+  /** Count these looks. One without the account that read it couldn't tell, so it doesn't count. */
+  take(fetched: FetchedPr[]): void {
+    for (const { node, viewer } of fetched) {
+      if (viewer) this.taken.set(node.url, this.passed(node));
+    }
   }
 
   private passed({ createdAt }: { createdAt: string | null }): number {
@@ -105,18 +133,33 @@ export class PrLookups {
   }
 }
 
-/** How old a pull request is when finding its session is no longer news. */
-const OLD_NEWS_MS = 60 * 60_000;
+/** How old a pull request is when finding its session is no longer news: past the last look. */
+const OLD_NEWS_MS = 2 * 60 * 60_000;
+
+/** `session` opened `pr` so long before `at` that saying so then is no news. */
+export function isOldNews(pr: GithubPr, session: Session, at: string): boolean {
+  if (!pr.createdAt) return false;
+  const created = Date.parse(pr.createdAt);
+  return created >= Date.parse(session.createdAt) && Date.parse(at) - created > OLD_NEWS_MS;
+}
 
 /**
- * The event links a pull request its session opened a while ago (one from before CodeDen could
- * tell, or while it was off). The user and the agent have moved on, so it lands in the inbox
- * without notifying, and no message is sent about the state it was already in.
+ * The ids of the pull requests a batch of events links to the session that opened them a while ago
+ * (before CodeDen could tell, or while it was off). The user and the agent have moved on, so
+ * nothing in the batch about them notifies or wakes anyone: it is the state they were already in.
  */
-export function linkedLate(event: RawEventEnvelope, session: Session | undefined): boolean {
-  if (event.type !== "pr.updated" || !session) return false;
-  const { pr, changes } = event.payload as { pr: GithubPr; changes: string[] };
-  if (!changes.includes("sessionId") || !pr.createdAt) return false;
-  const created = Date.parse(pr.createdAt);
-  return created >= Date.parse(session.createdAt) && Date.parse(event.ts) - created > OLD_NEWS_MS;
+export function linkedLate(
+  events: RawEventEnvelope[],
+  sessionOf: (id: string) => Session | undefined,
+): Set<string> {
+  const late = new Set<string>();
+  for (const e of events) {
+    if (e.type !== "pr.opened" && e.type !== "pr.updated") continue;
+    const { pr, changes } = e.payload as { pr: GithubPr; changes?: string[] };
+    // `imported`: an old one seen for the first time.
+    if (changes && !changes.includes("sessionId") && !changes.includes("imported")) continue;
+    const session = pr.sessionId ? sessionOf(pr.sessionId) : undefined;
+    if (session && isOldNews(pr, session, e.ts)) late.add(pr.id);
+  }
+  return late;
 }
