@@ -171,6 +171,43 @@ describe("PRs an agent opened from another branch", () => {
     expect([running, pms, builders].map(linked)).toEqual([null, null, null]);
   });
 
+  it("links two sessions that opened a PR in the same minute, each to its own", async () => {
+    const [s, other] = [session(), session()];
+    const [a, b] = [opened("feature/one", 2_000), opened("feature/two", 3_000)];
+    ran(s, "gh pr create --fill", url(a), 0);
+    ran(other, "gh pr create --fill", url(b), 0);
+    await env.service.syncNow(P);
+    expect([a, b].map(linked)).toEqual([s.id, other.id]);
+  });
+
+  it("counts a command a crash cut off only until its turn was closed", async () => {
+    const crashed = session();
+    const during = opened("feature/during", 2_000);
+    ran(crashed, "gh pr create --fill", "", 0, "in_progress");
+    ran(session(), create("feature/during"), "", 0);
+    at(10_000);
+    env.repo.closeOrphanedTurns(crashed.id);
+    // The session goes on, with a turn running when the next PR is opened.
+    const after = opened("feature/after", 302_000);
+    ran(crashed, "pnpm test", "", 300_000, "in_progress");
+    const s = session();
+    ran(s, create("feature/after"), "", 300_000);
+    await env.service.syncNow(P);
+    expect([during, after].map(linked)).toEqual([null, s.id]);
+  });
+
+  it("doesn't link by branch a command that printed another repository's PR", async () => {
+    const s = session();
+    const n = opened("feature/x", 2_000);
+    // Run after a `cd` in an earlier call.
+    ran(s, "gh pr create --head feature/x", "https://github.com/acme/gadgets/pull/7", 0);
+    const api = opened("feature/api", 32_000);
+    const address = `https://api.github.com/repos/acme/widgets/pulls/${api}`;
+    ran(s, "gh api repos/acme/widgets/pulls -f head=feature/api --jq .url", address, 30_000);
+    await env.service.syncNow(P);
+    expect([n, api].map(linked)).toEqual([null, s.id]);
+  });
+
   it("doesn't link a PR opened by hand after the command failed or never ran", async () => {
     const s = session();
     const [failed, skipped, web] = ["failed", "skipped", "web"].map((b) => opened(b, 2_000));

@@ -47,7 +47,7 @@ export function openingSession(
     )
     .flatMap(({ sessionId, item }) =>
       pullRequestCommands(item.command)
-        .filter((command) => mayOpen(command, node))
+        .filter((command) => mayOpen(command, node) && !openedAnother(item, command, node))
         .map((command) => ({ sessionId, item, command })),
     );
   const session = sessions.get(found[0]?.sessionId ?? "");
@@ -67,8 +67,19 @@ function mayOpen(command: PullRequestCommand, pr: OpenedPr): boolean {
 }
 
 /**
- * The command printed this pull request's URL; or it succeeded and names its head branch, in this
- * repository: by name, or by staying in the folder the session works in.
+ * The command ended, names no branch and printed only other pull requests' URLs, so it opened one
+ * of those. One that names this branch still counts: it may have listed the others.
+ */
+function openedAnother(item: RanCommand["item"], command: PullRequestCommand, pr: OpenedPr) {
+  const text = item.output?.text ?? "";
+  if (item.status === "in_progress" || command.head) return false;
+  return !printed(text, pr.url) && printsAnother(text, pr.url);
+}
+
+/**
+ * The command printed this pull request's URL; or it succeeded, printed no other one's, and names
+ * its head branch, in this repository: by name, or by staying in the folder the session works in
+ * (an earlier command may have left it, which another repository's URL gives away).
  */
 function proves(
   item: RanCommand["item"],
@@ -76,8 +87,9 @@ function proves(
   pr: OpenedPr,
   session: Session,
 ): boolean {
-  if (printed(item.output?.text ?? "", pr.url)) return true;
-  if (item.status !== "completed" || item.exitCode) return false;
+  const text = item.output?.text ?? "";
+  if (printed(text, pr.url)) return true;
+  if (item.status !== "completed" || item.exitCode || printsAnother(text, pr.url)) return false;
   const root = folder(session.worktreePath ?? session.cwd);
   const here = [item.cwd ?? root, ...command.moves].every((f) => folder(f) === root);
   return command.head === pr.headRefName && (command.repo !== null || here);
@@ -99,6 +111,18 @@ function address(repo: string): string {
 function printed(text: string, url: string): boolean {
   const from = text.toLowerCase().split(url.toLowerCase());
   return from.slice(1).some((rest) => !/^\d/.test(rest));
+}
+
+const PR_URL = /https?:\/\/[^\s"'<>/]+(?:\/[\w.~-]+){2,}?\/pulls?\/\d+/gi;
+
+/** A pull request's URL other than `url` is in `text`. The API's address of the same one isn't. */
+function printsAnother(text: string, url: string): boolean {
+  const page = (u: string) =>
+    u
+      .toLowerCase()
+      .replace(/^(https?:\/\/)(?:api\.)?([^/]+)(?:\/api\/v\d+)?\/repos\//, "$1$2/")
+      .replace(/\/pulls\/(\d+)$/, "/pull/$1");
+  return (text.match(PR_URL) ?? []).some((found) => page(found) !== page(url));
 }
 
 /** Ages of an unowned pull request at which its session is looked for. */

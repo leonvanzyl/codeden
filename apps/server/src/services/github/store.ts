@@ -116,8 +116,9 @@ export class GithubStore {
 
   /**
    * The shell commands of these sessions (their subagents included) that were running at some
-   * point between two instants, those that haven't ended included. Only sessions with a turn
-   * running then are read, not every item.
+   * point between two instants. One that never ended ran as long as its turn: after a crash the
+   * turn is closed, its commands aren't. Only sessions with a turn running then are read, not
+   * every item.
    */
   commandsDuring(sessionIds: string[], from: string, to: string): RanCommand[] {
     const active = this.db
@@ -134,6 +135,7 @@ export class GithubStore {
     return this.db
       .select({ sessionId: items.sessionId, item: items.data })
       .from(items)
+      .leftJoin(turns, and(eq(turns.sessionId, items.sessionId), eq(turns.id, items.turnId)))
       .where(
         and(
           inArray(
@@ -142,7 +144,13 @@ export class GithubStore {
           ),
           eq(items.kind, "tool_call"),
           lte(items.createdAt, to),
-          or(eq(items.status, "in_progress"), gte(items.updatedAt, from)),
+          or(
+            gte(items.updatedAt, from),
+            and(
+              eq(items.status, "in_progress"),
+              or(isNull(turns.completedAt), gte(turns.completedAt, from)),
+            ),
+          ),
         ),
       )
       .all()
