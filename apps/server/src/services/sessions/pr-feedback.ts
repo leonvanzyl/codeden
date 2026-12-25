@@ -9,6 +9,7 @@ import type {
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
+import { linkedLate } from "../github/pr-origin";
 import {
   isTrustedReviewEvent,
   PR_COMMENTS_ARE_INPUT,
@@ -148,7 +149,8 @@ export interface PrFeedbackDeps {
  * conflicts, the session is sent a message
  * from CodeDen (queued behind a running turn) so the agent can fix it without the user
  * relaying it. Each problem is sent once per head commit, and at most
- * `PR_FEEDBACK_MAX_ROUNDS` messages go out per PR. Off with `sessions.prFeedback`.
+ * `PR_FEEDBACK_MAX_ROUNDS` messages go out per PR. The state a PR was already in when it was linked
+ * long after it was opened (`linkedLate`) is not sent. Off with `sessions.prFeedback`.
  */
 export class PrFeedbackService {
   private unsubscribe: (() => void) | undefined;
@@ -180,11 +182,18 @@ export class PrFeedbackService {
       if (feedback.length === 0) continue;
       const found = pr.sessionId ? this.deps.repo.find(pr.sessionId) : undefined;
       if (!found || !receivesPrFeedback(found.session)) continue;
-      for (const item of feedback) await this.deliver(found.session, pr, item);
+      const late = linkedLate(event, found.session);
+      for (const item of feedback) await this.deliver(found.session, pr, item, late);
     }
   }
 
-  private async deliver(session: Session, pr: GithubPr, item: PrFeedback): Promise<void> {
+  /** `silent`: count it as sent for this head commit, without waking the session. */
+  private async deliver(
+    session: Session,
+    pr: GithubPr,
+    item: PrFeedback,
+    silent: boolean,
+  ): Promise<void> {
     const meta = this.deps.repo.find(session.id)?.startMeta ?? null;
     const record = meta?.prFeedback?.[String(pr.number)] ?? { rounds: 0, keys: [] };
     if (record.keys.includes(item.key)) return;
@@ -192,9 +201,13 @@ export class PrFeedbackService {
       this.deps.log?.(`pr feedback: PR #${pr.number} reached ${record.rounds} rounds; not sent`);
       return;
     }
-    const next = { rounds: record.rounds + 1, keys: [...record.keys, item.key].slice(-20) };
+    const next = {
+      rounds: record.rounds + (silent ? 0 : 1),
+      keys: [...record.keys, item.key].slice(-20),
+    };
     // Recorded first, so a repeated event can't send it twice while this one is on its way.
     this.deps.repo.setStartMeta(session.id, (m) => withRecord(m, pr.number, next));
+    if (silent) return;
     try {
       await this.deps.send(session.id, { text: item.text, attachments: [], from: "codeden" });
     } catch (error) {

@@ -10,8 +10,9 @@ import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
 import { type GithubClient, GithubNotConnectedError, GithubRateLimitError } from "./client";
 import { diffIssue, diffPr, type RestIssue, toGithubIssue } from "./diff";
-import { fetchPullRequests, type GqlPullRequest, toGithubPr } from "./graphql";
+import { type FetchedPr, fetchPullRequests, toGithubPr } from "./graphql";
 import { BODY_LIMIT, fillNewComments, unapplied } from "./issues";
+import { openingSession, PrLookups } from "./pr-origin";
 import type { GithubStore, SyncState } from "./store";
 
 export interface GithubSyncDeps {
@@ -55,6 +56,7 @@ export class GithubSync {
   private timer: NodeJS.Timeout | undefined;
   private readonly schedules = new Map<string, Schedule>();
   private readonly running = new Map<string, Promise<void>>();
+  private readonly lookups = new PrLookups(() => this.now());
 
   constructor(private readonly deps: GithubSyncDeps) {}
 
@@ -217,7 +219,7 @@ export class GithubSync {
       repo.repo,
       listed.filter((i) => i.pull_request).map((i) => i.number),
     );
-    const prs = prNodes.map(({ node }) => this.prOf(projectId, node, undefined));
+    const prs = prNodes.map((fetched) => this.prOf(projectId, fetched, undefined));
     // The import itself is silent, but a PR that already belongs to a session (one started
     // on its head branch before the import) gets a `pr.updated`, so the session's PR link
     // and its review inbox item follow as they would for a PR opened later.
@@ -233,6 +235,7 @@ export class GithubSync {
       { type: "github.synced", sessionId: null, payload: { projectId, issues, prs } },
       ...linked,
     ]);
+    for (const pr of prs) this.lookups.take(pr);
     state.since = maxUpdated(listed, state.since);
     // On GitHub's clock when possible: items created after this are new, not imported.
     state.baselineAt = state.since ?? new Date(this.now()).toISOString();
@@ -275,6 +278,7 @@ export class GithubSync {
         break;
     }
     const events: NewEvent[] = [];
+    let fetched: FetchedPr[] = [];
     const changedPrs = new Set<number>();
     if (pages > 0) {
       for (const raw of listed) {
@@ -300,18 +304,18 @@ export class GithubSync {
     const sessionBranches = this.sessionBranches(projectId);
     for (const pr of open) {
       const unsettled = pr.checks.state === "pending" || pr.mergeable === "unknown";
-      // An unlinked PR whose head branch a session now works on is linked on this poll.
-      const linkable = pr.sessionId === null && sessionBranches.has(pr.headBranch);
+      // An unlinked PR whose head branch a session now works on is linked on this poll, and so is
+      // one whose opening command is found.
+      const linkable =
+        pr.sessionId === null && (sessionBranches.has(pr.headBranch) || this.lookups.due(pr));
       if (unsettled || linkable || pr.sessionId !== null || tick % 4 === 0) refresh.add(pr.number);
     }
     if (refresh.size > 0) {
-      const fetched = await fetchPullRequests(this.deps.client, repo.owner, repo.repo, [
-        ...refresh,
-      ]);
-      for (const { node, viewer } of fetched) {
-        const prev = this.deps.store.pr(projectId, node.number);
-        const next = this.prOf(projectId, node, prev);
-        events.push(...diffPr(prev, next, { importedBefore: state.baselineAt, viewer }));
+      fetched = await fetchPullRequests(this.deps.client, repo.owner, repo.repo, [...refresh]);
+      for (const pr of fetched) {
+        const prev = this.deps.store.pr(projectId, pr.node.number);
+        const next = this.prOf(projectId, pr, prev);
+        events.push(...diffPr(prev, next, { importedBefore: state.baselineAt, viewer: pr.viewer }));
       }
     }
     await fillNewComments(this.deps, repo, events);
@@ -319,6 +323,8 @@ export class GithubSync {
     // No await between the check and the append: a repository change can't slip in between.
     if (stale()) return;
     if (fresh.length > 0) this.deps.events.append(fresh);
+    // Counted once stored, so a poll that fails halfway looks again.
+    for (const { node } of fetched) this.lookups.take(node);
   }
 
   private issueOf(projectId: string, raw: RestIssue): GithubIssue {
@@ -327,8 +333,12 @@ export class GithubSync {
     return GithubIssue.parse(issue);
   }
 
-  /** Map a PR and link it to its session: kept from before, or the session on its branch. */
-  private prOf(projectId: string, node: GqlPullRequest, prev: GithubPr | undefined): GithubPr {
+  /**
+   * Map a PR and link it to its session: kept from before, the session on its branch, or the one
+   * whose command opened it (`openingSession`, looked up a few times at most).
+   */
+  private prOf(projectId: string, fetched: FetchedPr, prev: GithubPr | undefined): GithubPr {
+    const { node } = fetched;
     let sessionId = prev?.sessionId ?? null;
     if (!sessionId) {
       const owner = this.deps.store
@@ -336,6 +346,9 @@ export class GithubSync {
         .filter((s) => s.branch === node.headRefName || s.pr?.number === node.number)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
       sessionId = owner?.id ?? null;
+    }
+    if (!sessionId && this.lookups.due(node)) {
+      sessionId = openingSession(this.deps.store, projectId, fetched);
     }
     return GithubPr.parse(toGithubPr(projectId, node, sessionId));
   }

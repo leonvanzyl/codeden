@@ -1,8 +1,9 @@
 import type { GithubIssue, GithubPr, Session } from "@codeden/contracts";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, or } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { rowToSession } from "../../db/rows";
-import { githubIssues, githubPrs, githubSyncState, sessions } from "../../db/schema";
+import { githubIssues, githubPrs, githubSyncState, items, sessions, turns } from "../../db/schema";
+import type { RanCommand } from "./pr-origin";
 import { rowToIssue, rowToPr } from "./rows";
 
 export type IssueStateFilter = "open" | "closed" | "all";
@@ -82,6 +83,50 @@ export class GithubStore {
       .where(eq(sessions.projectId, projectId))
       .all()
       .map(rowToSession);
+  }
+
+  /** A session's open and draft PRs, newest first. */
+  openPrsOf(projectId: string, sessionId: string): GithubPr[] {
+    return this.prs(projectId, "open")
+      .filter((pr) => pr.sessionId === sessionId)
+      .sort((a, b) => b.number - a.number);
+  }
+
+  /**
+   * The shell commands these sessions (their subagents included) ran at some point between two
+   * instants, and that ended. Only sessions with a turn running then are read, not every item.
+   */
+  commandsDuring(sessionIds: string[], from: string, to: string): RanCommand[] {
+    const active = this.db
+      .selectDistinct({ id: turns.sessionId })
+      .from(turns)
+      .where(
+        and(
+          inArray(turns.sessionId, sessionIds),
+          lte(turns.startedAt, to),
+          or(isNull(turns.completedAt), gte(turns.completedAt, from)),
+        ),
+      )
+      .all();
+    return this.db
+      .select({ sessionId: items.sessionId, item: items.data })
+      .from(items)
+      .where(
+        and(
+          inArray(
+            items.sessionId,
+            active.map((s) => s.id),
+          ),
+          eq(items.kind, "tool_call"),
+          inArray(items.status, ["completed", "failed", "cancelled"]),
+          lte(items.createdAt, to),
+          gte(items.updatedAt, from),
+        ),
+      )
+      .all()
+      .flatMap(({ sessionId, item }) =>
+        item.kind === "tool_call" && item.toolKind === "command" ? [{ sessionId, item }] : [],
+      );
   }
 
   syncState(projectId: string): SyncState {

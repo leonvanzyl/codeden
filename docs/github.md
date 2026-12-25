@@ -21,6 +21,8 @@ CodeDen polls instead of using webhooks (a local app can't receive them):
 - **Pull requests** that changed, have pending checks or unknown mergeability, or belong to a session are fetched in one batched GraphQL query.
 - **Interval:** every 15 seconds while a session's PR is open, every 60 seconds otherwise, with backoff on errors and a pause until the reset when you hit a rate limit.
 - A new session on the head branch of an open, unlinked PR gets linked within a few seconds.
+- **A pull request an agent opens itself** (`gh pr create`, from any branch) is linked to its session too: it shows up in your inbox and on the session like one opened with `create_pull_request`. Only PRs in the project's own repository are linked, not those an agent opens on a fork or another repository.
+- **A session with several pull requests** gets an inbox item for each, and is marked done when the last open one merges.
 - `CODEDEN_GITHUB_SYNC=0` turns polling off.
 
 Sync produces events that the rest of CodeDen reacts to: `issue.opened`, `issue.labeled`, `issue.commented`, `issue.updated`, `pr.opened`, `pr.updated`, `pr.review_requested`, `pr.checks_passed`, `pr.checks_failed`, `pr.merged`, `pr.closed` and `review.submitted`. They feed [notices](orchestration.md#notices), [automation triggers](automations.md#triggers) and the [factory loop](software-factory.md). The very first import is silent, so connecting an existing repository doesn't flood your PM.

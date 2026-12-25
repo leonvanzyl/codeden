@@ -1,0 +1,197 @@
+import { agentEventToNewEvent, type Session } from "@codeden/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GithubFactoryPort } from "../src/services/factory/github-port";
+import { FACTORY_STARTER } from "../src/services/factory/starter";
+import { prReviewInboxId } from "../src/services/github/review-inbox";
+import { createGithubEnv, type GithubEnv } from "./support/github-env";
+
+/** PRs an agent opened itself, from another branch than its session's (§9 "Session linkage"). */
+
+let env: GithubEnv;
+const P = "p-gh";
+const START = Date.parse("2026-11-10T09:00:00Z");
+const MINUTE = 60_000;
+const url = (n: number) => `https://github.com/acme/widgets/pull/${n}`;
+const linked = (n: number) => env.service.data.pr(P, n)?.sessionId ?? null;
+const at = (ms: number) => vi.setSystemTime(START + ms);
+const settle = () => new Promise((r) => setTimeout(r, 20));
+/** Polls by count, since the clock stands still here. */
+async function waitUntil(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 500 && !done(); i++) await settle();
+  expect(done()).toBe(true);
+}
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: START });
+  env = createGithubEnv();
+  await env.service.syncNow(P); // the silent first import
+  env.service.start({ sync: false });
+});
+afterEach(async () => {
+  await env.close();
+  vi.useRealTimers();
+});
+
+const session = (patch: Partial<Session> = {}) =>
+  env.addSession({ createdAt: new Date(START - MINUTE).toISOString(), ...patch });
+
+let runs = 0;
+/** One finished turn of `s` with a command that ran from `from` to `to` (ms after the start). */
+function ran(s: Session, command: string, text: string, from: number, to = from + 5_000) {
+  const ids = { threadId: "t1", turnId: `u${++runs}` };
+  const item = {
+    id: `c${runs}`,
+    kind: "tool_call",
+    toolKind: "command",
+    toolName: "Bash",
+  } as const;
+  const push = (event: Parameters<typeof agentEventToNewEvent>[1]) =>
+    env.store.append([agentEventToNewEvent(s.id, event)]);
+  at(from);
+  push({ type: "thread.started", thread: { id: "t1" } });
+  push({ type: "turn.started", ...ids });
+  push({ type: "item.started", ...ids, item: { ...item, command, status: "in_progress" } });
+  at(to);
+  const output = { text, truncated: false };
+  push({ type: "item.completed", ...ids, item: { ...item, command, output, status: "completed" } });
+  push({ type: "turn.completed", ...ids });
+  // As a finished turn leaves the session.
+  env.repo.update(s.id, (x) => ({ ...x, status: "idle" }));
+}
+
+/** A PR GitHub says was created at `ms` after the start. */
+const opened = (head: string, ms: number, author = "octo") =>
+  env.gh.addPr(head, { author, createdAt: new Date(START + ms).toISOString() }).number;
+
+const create = (head: string) =>
+  `git push -q fork HEAD && gh pr create --head octo:${head} | tail -1`;
+
+describe("PRs an agent opened from another branch", () => {
+  it("links the session whose command opened it, and keeps its branch", async () => {
+    const s = session();
+    const n = opened("feature/own-name", 2_000);
+    // The URL is cut off by `tail`: the head branch and the time say which PR it is.
+    ran(s, create("feature/own-name"), "hint", 0);
+    const byUrl = opened("feature/pushed", 32_000);
+    ran(s, "bash -lc 'gh pr create --fill'", `${url(byUrl)}\n`, 30_000);
+    const byApi = opened("feature/api", 62_000);
+    ran(s, "gh api repos/acme/widgets/pulls -f title=x -f head=feature/api", "{}", 60_000);
+    await env.service.syncNow(P);
+    expect([n, byUrl, byApi].map(linked)).toEqual([s.id, s.id, s.id]);
+    await waitUntil(() => env.inbox.find(prReviewInboxId(P, byUrl)) !== undefined);
+    expect(env.inbox.find(prReviewInboxId(P, n))).toMatchObject({ sessionId: s.id });
+    expect(env.repo.get(s.id).branch).toBe(s.branch);
+  });
+
+  it("doesn't link a PR that was only seen, or one this account or session didn't open", async () => {
+    const s = session();
+    const seen = [
+      `gh pr view 1; gh pr list`,
+      `echo "gh pr create --head feature/x" && gh pr view 1`,
+      `cat > notes.md <<'EOF'\ngh pr create --head feature/x\nEOF`,
+      `gh pr create --help; gh api repos/acme/widgets/pulls/1`,
+      `gh pr create -R acme/gadgets --head feature/x`,
+      `gh pr create --head feature/y`,
+    ];
+    const n = opened("feature/x", 2_000);
+    for (const command of seen) ran(s, command, url(n), 0);
+    // Another account's PR, whatever the command says.
+    const stranger = opened("feature/s", 2_000, "mallory");
+    ran(s, create("feature/s"), url(stranger), 0);
+    // "A pull request already exists": older than the command.
+    const existing = opened("feature/e", -10 * MINUTE);
+    ran(
+      session({ createdAt: new Date(START - 20 * MINUTE).toISOString() }),
+      create("feature/e"),
+      url(existing),
+      0,
+    );
+    // Older than the session.
+    const before = opened("feature/b", 2_000);
+    ran(session({ createdAt: new Date(START + 3_000).toISOString() }), create("feature/b"), "", 0);
+    // Two sessions qualify.
+    const both = opened("feature/2", 2_000);
+    ran(s, create("feature/2"), "", 0);
+    ran(session(), create("feature/2"), "", 0);
+    // A project manager would be stopped by the merge.
+    const pm = opened("feature/pm", 2_000);
+    ran(session({ role: "pm" }), create("feature/pm"), "", 0);
+    await env.service.syncNow(P);
+    expect([n, stranger, existing, before, both, pm].map(linked)).toEqual(Array(6).fill(null));
+  });
+
+  it("leaves a PR with the session it has, and a factory builder's other PRs alone", async () => {
+    const owner = session({ branch: "feature/owned" });
+    const n = opened("feature/owned", 2_000);
+    ran(session(), create("feature/owned"), url(n), 0);
+    const builder = session({ startedBy: FACTORY_STARTER });
+    const extra = opened("feature/extra", 2_000);
+    ran(builder, create("feature/extra"), url(extra), 0);
+    await env.service.syncNow(P);
+    expect([linked(n), linked(extra)]).toEqual([owner.id, null]);
+    const port = new GithubFactoryPort(env.service);
+    expect(port.prForSession(P, builder.id, builder.branch)).toBeNull();
+  });
+
+  it("completes a session with two PRs when the last one merges", async () => {
+    env.gh.addIssue({ title: "Bug" });
+    const s = session({ issue: { number: 1, url: "https://github.com/acme/widgets/issues/1" } });
+    const [a, b] = [opened("feature/a", 2_000), opened("feature/b", 3_000)];
+    ran(s, `${create("feature/a")}; ${create("feature/b")}`, "", 0);
+    await env.service.syncNow(P);
+    await settle();
+    const shown = env.repo.get(s.id).pr?.number;
+    env.gh.touch(shown === a ? b : a, (i) => {
+      i.title = "Renamed";
+    });
+    await env.service.syncNow(P);
+    await settle();
+    expect(env.repo.get(s.id).pr?.number).toBe(shown);
+
+    const other = shown === a ? b : a;
+    await env.service.mergePr(`${P}:${shown}`, { method: "squash" });
+    await settle();
+    expect(env.repo.get(s.id)).toMatchObject({
+      status: "idle",
+      pr: { number: other, state: "open" },
+    });
+    expect(env.runnerCalls).toEqual([]);
+    expect(env.gh.issues.get(1)?.comments).toEqual([]);
+    expect(env.inbox.find(prReviewInboxId(P, other))?.status).toBe("open");
+
+    await env.service.mergePr(`${P}:${other}`, { method: "squash" });
+    await waitUntil(() => env.repo.get(s.id).status === "completed");
+    expect(env.repo.get(s.id).pr).toMatchObject({ number: other, state: "merged" });
+    await waitUntil(() => env.gh.issues.get(1)?.comments.length === 1);
+  });
+
+  it("repairs a PR from days ago once, without notifying", async () => {
+    const s = session();
+    const n = opened("feature/old", 2_000);
+    // Known to CodeDen for days with no session, as before this rule.
+    const lookup = vi.spyOn(env.service.data, "commandsDuring").mockReturnValue([]);
+    await env.service.syncNow(P);
+    ran(s, create("feature/old"), url(n), 0);
+    lookup.mockRestore();
+    at(3 * 24 * 60 * MINUTE);
+    const looks = vi.spyOn(env.service.data, "commandsDuring");
+    const mark = env.events.length;
+    for (let i = 0; i < 6; i++) await env.service.syncNow(P);
+    await waitUntil(() => env.inbox.find(prReviewInboxId(P, n))?.status === "open");
+    expect(linked(n)).toBe(s.id);
+    expect(looks).toHaveBeenCalledTimes(1);
+    const inbox = env.events.slice(mark).filter((e) => e.type.startsWith("inbox."));
+    // Toasts, desktop and phone notifications follow `inbox.created` only.
+    expect(inbox.map((e) => e.type)).toEqual(["inbox.updated"]);
+  });
+
+  it("looks for the session of an unowned PR a few times, not on every poll", async () => {
+    opened("feature/human", 0);
+    const looks = vi.spyOn(env.service.data, "commandsDuring");
+    for (let minute = 0; minute < 180; minute += 3) {
+      at(minute * MINUTE);
+      await env.service.syncNow(P);
+    }
+    expect(looks).toHaveBeenCalledTimes(5);
+  });
+});
