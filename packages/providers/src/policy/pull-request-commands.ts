@@ -68,7 +68,8 @@ function option(args: string[], long: string, short: string): string | null {
 }
 
 function prCreate(args: string[]): PullRequestCommand | null {
-  const [group, verb, ...rest] = args.map((a) => a.toLowerCase());
+  // With their case: `-H` is the head branch, `-h` asks for help.
+  const [group, verb, ...rest] = args;
   if (group !== "pr" || (verb !== "create" && verb !== "new")) return null;
   if (rest.some((a) => a === "--help" || a === "-h" || a === "--dry-run")) return null;
   return { head: option(args, "--head", "-H"), repo: option(args, "--repo", "-R") };

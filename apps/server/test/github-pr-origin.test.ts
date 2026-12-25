@@ -76,8 +76,10 @@ describe("PRs an agent opened from another branch", () => {
     ran(s, "bash -lc 'gh pr create --fill'", `${url(byUrl)}\n`, 30_000);
     const byApi = opened("feature/api", 62_000);
     ran(s, "gh api repos/acme/widgets/pulls -f title=x -f head=feature/api", "{}", 60_000);
+    const short = opened("feature/short", 92_000);
+    ran(s, "gh pr create -R acme/widgets -H octo:feature/short | tail -1", "", 90_000);
     await env.service.syncNow(P);
-    expect([n, byUrl, byApi].map(linked)).toEqual([s.id, s.id, s.id]);
+    expect([n, byUrl, byApi, short].map(linked)).toEqual([s.id, s.id, s.id, s.id]);
     await waitUntil(() => env.inbox.find(prReviewInboxId(P, byUrl)) !== undefined);
     expect(env.inbox.find(prReviewInboxId(P, n))).toMatchObject({ sessionId: s.id });
     expect(env.repo.get(s.id).branch).toBe(s.branch);
