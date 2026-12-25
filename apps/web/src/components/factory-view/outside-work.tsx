@@ -32,7 +32,7 @@ function hasActiveCards(pipeline: ViewPipeline): boolean {
 /**
  * One line above the board when the factory has nothing in progress but other agent sessions
  * run in the project, so an empty pipeline doesn't read as an idle project. Links to the
- * project page, whose Now list shows them.
+ * project's Sessions tab, which lists them.
  */
 export function OutsideWork({
   f,
@@ -53,8 +53,13 @@ export function OutsideWork({
       <span>
         No factory work in progress · {count} other {count === 1 ? "session" : "sessions"} running
         in this project ·{" "}
-        <Link to="/projects/$projectId" params={{ projectId: f.projectId }} className="link">
-          View project
+        <Link
+          to="/projects/$projectId"
+          params={{ projectId: f.projectId }}
+          search={{ tab: "sessions" }}
+          className="link"
+        >
+          View sessions
         </Link>
       </span>
     </p>

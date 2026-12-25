@@ -130,7 +130,7 @@ What happens next:
 ## 7. Talk to the orchestrator and your PM
 
 - **Orchestrator** (in the sidebar): ask "What's going on across my projects?", "Create a project for ~/code/api", "Ask the storefront PM to fix issue 12", or "Set up a software factory for the storefront" (it [walks you through it](software-factory.md#set-one-up-with-the-orchestrator)).
-- **Project manager** (under each project): it can triage issues, start sessions for you, follow them and report back.
+- **Project manager** (click a project in the sidebar; one in a factory mode opens on **Factory**, with **Project manager** the next tab): it can triage issues, start sessions for you, follow them and report back.
 
 **Home** shows where everything stands: what needs you, which agents are working, the next scheduled run and how busy each project is. Select an item to open it.
 

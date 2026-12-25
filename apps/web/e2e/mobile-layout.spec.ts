@@ -102,6 +102,7 @@ for (const size of SIZES) {
         ["session", `/sessions/${sessionId}`],
         ["inbox", "/inbox"],
         ["project home", `/projects/${project}`],
+        ["project sessions", `/projects/${project}?tab=sessions`],
         ["automations", `/projects/${project}/automations`],
         ["memory", `/projects/${project}/memory`],
         ["agents", "/agents?tab=skills&project=global"],

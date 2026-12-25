@@ -87,6 +87,7 @@ test("switch a GitHub project to the software factory with a vision and limits; 
   });
 
   await test.step("the factory panel shows the pipelines, the loop, its limits and controls", async () => {
+    await page.getByRole("link", { name: "Factory", exact: true }).click();
     const panel = page.getByTestId("factory-panel");
     await expect(panel).toBeVisible();
     await expect(panel.getByTestId("factory-loop-state")).toHaveText(
