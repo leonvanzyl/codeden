@@ -12,8 +12,8 @@ import { ProjectModeMenu } from "./mode-menu";
 /** The sections of a project, in the order of its tabs. */
 export type ProjectSection =
   | "factory"
-  | "sessions"
   | "pm"
+  | "sessions"
   | "automations"
   | "github"
   | "instructions"
@@ -96,22 +96,18 @@ export function ProjectHeader({
           </TabLink>
         )}
         <TabLink
-          link={{
-            to: "/projects/$projectId",
-            params,
-            search: factory ? { tab: "sessions" } : {},
-          }}
-          active={section === "sessions"}
-          count={agentsWaiting}
-        >
-          Sessions
-        </TabLink>
-        <TabLink
           link={{ to: "/projects/$projectId/pm", params }}
           active={section === "pm"}
           count={pmWaiting}
         >
           Project manager
+        </TabLink>
+        <TabLink
+          link={{ to: "/projects/$projectId", params, search: { tab: "sessions" } }}
+          active={section === "sessions"}
+          count={agentsWaiting}
+        >
+          Sessions
         </TabLink>
         <TabLink
           link={{ to: "/projects/$projectId/automations", params }}

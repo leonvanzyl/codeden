@@ -80,7 +80,13 @@ export function useStartDraft(
     setConflict(null);
     void navigate({ to: "/sessions/$sessionId", params: { sessionId }, replace });
   };
-  const toProject = () => void navigate({ to: "/projects/$projectId", params: { projectId } });
+  /** Nothing started: the work it would have duplicated is among the project's sessions. */
+  const toSessions = () =>
+    void navigate({
+      to: "/projects/$projectId",
+      params: { projectId },
+      search: { tab: "sessions" },
+    });
 
   /** The start request for the draft as it is now. An empty draft starts nothing. */
   const currentRequest = (): StartSessionRequestInit => {
@@ -119,7 +125,7 @@ export function useStartDraft(
           setConflict(record ? { record, request } : null);
           return;
         case "skipped":
-          toProject();
+          toSessions();
           return;
         case "queued":
           toast("Queued behind running work");
@@ -180,7 +186,7 @@ export function useStartDraft(
     }
     // Skipped: nothing started, the draft stays for later.
     setConflict(null);
-    toProject();
+    toSessions();
   };
 
   // The card names what Wait or Force would start: the draft as it is now (the server's purpose
