@@ -33,11 +33,12 @@ import {
   type NewMoment,
   problem,
   stopSince,
+  takenOnAs,
 } from "./machine";
-import { Merges } from "./on-github";
 import { missingHere, type ReadinessDeps, readyAgents } from "./readiness";
 import { TutorialSteps, type TutorialStepsDeps } from "./steps";
 import type { TutorialStore } from "./store";
+import { WorkRecord } from "./work-record";
 
 /**
  * The factory tutorial (§13): keeps where it is, moves it on when something really happened
@@ -73,7 +74,7 @@ const STOP_MS = 5_000;
 
 export class TutorialService {
   private readonly steps: TutorialSteps;
-  private readonly merges: Merges;
+  private readonly record: WorkRecord;
   private chain: Promise<unknown> = Promise.resolve();
   private timer: NodeJS.Timeout | undefined;
   private nextAt = 0;
@@ -83,8 +84,9 @@ export class TutorialService {
   private seenAt = Number.NEGATIVE_INFINITY;
 
   constructor(private readonly deps: TutorialDeps) {
-    this.steps = new TutorialSteps(deps, (t) => this.save(t));
-    this.merges = new Merges(deps.github);
+    const { github, projects, readiness } = deps;
+    this.record = new WorkRecord({ github, projects, exec: readiness.exec });
+    this.steps = new TutorialSteps(deps, (t) => this.save(t), this.record);
   }
 
   current(): Tutorial | null {
@@ -127,8 +129,10 @@ export class TutorialService {
         const t = await this.settle(
           this.deps.tutorials.save({ ...last, status: "active" }, this.now()),
         );
+        // The settings may have changed since an offer was put aside.
+        if (t.status === "active" && t.step === "offer") await this.renewAgents();
+        if (t.status === "active") return this.current() ?? t;
         // Its project was removed meanwhile, so there is nothing to go on with.
-        if (t.status === "active") return t;
       }
       return this.save(await this.offer());
     });
@@ -197,7 +201,7 @@ export class TutorialService {
     const suffix = (separator: string) => (n === 1 ? "" : `${separator}${n}`);
     const folder = () => join(this.deps.projectsDir, `${APP_FOLDER}${suffix("-")}`);
     while (this.isTaken(folder())) n += 1;
-    const ready = await readyAgents(this.deps.readiness, this.deps.usage);
+    const ready = await this.agents();
     const now = this.now();
     const at = now.toISOString();
     const t: Tutorial = {
@@ -230,6 +234,16 @@ export class TutorialService {
       updatedAt: at,
     };
     return moved(t, now, [...before, { kind: "offered" }]);
+  }
+
+  private agents = () => readyAgents(this.deps.readiness, this.deps.usage, this.deps.factory);
+
+  /** They chose other agents while the offer stands: it says who does the work now. */
+  private async renewAgents(): Promise<void> {
+    const ready = await this.agents();
+    const t = this.current();
+    if (t?.status === "active" && t.step === "offer")
+      this.save({ ...t, offer: { ...t.offer, ...ready } });
   }
 
   /**
@@ -289,14 +303,15 @@ export class TutorialService {
         : null;
     if (!t.projectId) return { ...none, missing };
     const known = {
-      issue: filedIssue(t)?.number ?? null,
+      issue: filedIssue(t),
+      item: takenOnAs(t),
       darkSince: darkSince(t),
       stopSince: stopSince(t),
     };
     const facts = readFacts(this.deps, t.projectId, known);
     const { app, change } = facts;
     if (change?.stage === "merged" && app?.running)
-      change.live = await this.merges.isIn(t.projectId, app.sha, change);
+      change.live = await this.record.isMergeIn(t.projectId, app.sha, change);
     return { ...facts, missing };
   }
 
@@ -325,6 +340,11 @@ export class TutorialService {
     const telling = events.filter((e) => TELLING.test(e.type));
     if (telling.length === 0) return;
     const t = this.current();
+    const isOffer = t?.status === "active" && t.step === "offer";
+    if (isOffer && telling.some((e) => e.type.startsWith("settings.")))
+      void this.inTurn(() => this.renewAgents()).catch((error: unknown) =>
+        this.deps.log?.(`tutorial: ${errorMessage(error)}`),
+      );
     // Before there is a project nothing here is about it, `ready` included.
     if (t?.status !== "active" || !t.projectId) return;
     const { projectId } = t;
@@ -375,8 +395,12 @@ export class TutorialService {
 const same = (a: Tutorial, b: Tutorial) =>
   a === b || JSON.stringify({ ...a, updatedAt: "" }) === JSON.stringify({ ...b, updatedAt: "" });
 
-/** What is missing on this computer is looked for again only when the person asks. */
-const waitsForCheck = (t: Tutorial) => t.step === "ready" && t.problem !== null;
+/**
+ * What is missing on this computer is looked for again only when the person asks. One that was saved
+ * while GitHub had to be signed in for this step goes on by itself: it doesn't any more.
+ */
+const waitsForCheck = (t: Tutorial) =>
+  t.step === "ready" && t.problem !== null && t.problem.kind !== "github";
 
 /** Whether an event is about the tutorial's project, or about every factory. */
 function isAbout({ type, payload }: RawEventEnvelope, projectId: string): boolean {

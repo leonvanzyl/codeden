@@ -1,4 +1,5 @@
 import type {
+  Project,
   RepositoryProposal,
   Tutorial,
   TutorialAnswer,
@@ -16,9 +17,9 @@ import type { MockWorld } from "./world";
 /**
  * The factory tutorial in the mock UI (§13): the same steps and moments as the server's, with the
  * waiting cut short, so the whole of it can be seen in a few minutes without GitHub or an agent.
- * `?stumble=github` finds GitHub signed out first and `?stumble=build` has the change turned down
- * once. With `?stumble=repository` it can't be pushed and with `?stumble=work` its build stops,
- * until the tutorial is started over.
+ * `?stumble=github` finds nobody signed in to GitHub and `?stumble=build` has the change turned
+ * down once. With `?stumble=repository` it can't be pushed and with `?stumble=work` its build
+ * stops, until the tutorial is started over.
  */
 
 const GOALS = [
@@ -44,6 +45,8 @@ export function mockTutorialApi(world: MockWorld, api: FactoryApi): TutorialApi 
   let signedIn = !stumbles("github");
   /** Goes up when the tutorial is left or ended, so a story that was under way stops. */
   let telling = 0;
+  /** The mode is being switched for it, which isn't another switch to notice. */
+  let switching = false;
 
   const save = (change: Partial<Tutorial>, ...moments: NewMoment[]): Tutorial => {
     if (!t) throw new Error("There is no tutorial");
@@ -91,7 +94,7 @@ export function mockTutorialApi(world: MockWorld, api: FactoryApi): TutorialApi 
         3_600,
         () => {
           factory.plan();
-          save({}, { kind: "picked_up" });
+          save({}, { kind: "picked_up", item: null });
         },
       ],
       [
@@ -142,7 +145,7 @@ export function mockTutorialApi(world: MockWorld, api: FactoryApi): TutorialApi 
               [
                 3_000,
                 async () => {
-                  save({ step: "dark", appUrl: await appPage(asks()) }, { kind: "live" });
+                  save({ step: "look", appUrl: await appPage(asks()) }, { kind: "live" });
                 },
               ],
             ] satisfies [number, () => void | Promise<void>][])),
@@ -171,13 +174,26 @@ export function mockTutorialApi(world: MockWorld, api: FactoryApi): TutorialApi 
       ],
     ]);
 
-  // Stopping and starting again is the Den's own; the tutorial only notices.
+  const nowDark = async (how: "guide" | "settings" | "before") => {
+    switching = true;
+    await factory.switchTo("dark_factory");
+    switching = false;
+    const looked = how === "before" ? [{ kind: "looked" as const }] : [];
+    save({ step: "scout" }, ...looked, { kind: "dark_on", how });
+    scout();
+  };
+
+  // Stopping, starting again and the mode are the Den's own; the tutorial only notices.
   world.subscribe(world.seq, (message) => {
     if (message.type !== "events") return;
     for (const { type, payload } of message.events) {
+      if (type === "settings.updated" && t?.status === "active" && t.step === "offer")
+        queueMicrotask(() => t && save({ offer: { ...t.offer, crew: crew() } }));
       if (type !== "project.updated" || t?.status !== "active") continue;
-      const { project } = payload as { project: { id: string; killSwitch: boolean } };
+      const { project } = payload as { project: Project };
       if (project.id !== factory.projectId) continue;
+      if (project.autonomyMode === "dark_factory" && t.step === "dark" && !switching)
+        queueMicrotask(() => void nowDark("settings"));
       if (project.killSwitch && t.step === "stop")
         queueMicrotask(() =>
           save({ step: "stopped" }, { kind: "stopped", where: "in_den", others: [] }),
@@ -205,6 +221,23 @@ export function mockTutorialApi(world: MockWorld, api: FactoryApi): TutorialApi 
     ...patch,
   });
 
+  /** Who does the work, by the settings as they are. */
+  const crew = (): Tutorial["offer"]["crew"] => {
+    const { providers, factory: jobs } = world.snapshot.settings;
+    const name = (
+      { provider, model }: { provider: string; model: string | null },
+      auto: string,
+    ) => {
+      const known = world.snapshot.runner.providers.find((p) => p.id === provider);
+      if (!known) return auto;
+      const label = model && (known.models.find((m) => m.id === model)?.label ?? model);
+      return label ? `${known.displayName} (${label})` : known.displayName;
+    };
+    const builder = name(providers.agent, "Claude Code");
+    const reviewer = name(jobs.reviewer, builder);
+    return { builder, reviewer, scout: name(jobs.scout, builder) };
+  };
+
   const offer = (): Tutorial => {
     const at = new Date().toISOString();
     return {
@@ -221,6 +254,7 @@ export function mockTutorialApi(world: MockWorld, api: FactoryApi): TutorialApi 
         minutes: 20,
         minutesUpTo: 30,
         agents: ["Claude Code", "Codex"],
+        crew: crew(),
       },
       projectId: null,
       goals: [],
@@ -245,12 +279,27 @@ export function mockTutorialApi(world: MockWorld, api: FactoryApi): TutorialApi 
     fix: { kind: "login", command: "gh auth login", url: null },
   };
   const makeApp = () => {
-    if (!signedIn) return save({ step: "ready", problem: github });
     if (t) factory.create(t.offer);
     return save(
       { step: "vision", projectId: factory.projectId, goals: GOALS },
       { kind: "app_made" },
     );
+  };
+
+  /** The factory on, wherever the app is kept, and the app coming up. */
+  const switchOn = async (kept: NewMoment): Promise<Tutorial> => {
+    await factory.switchTo("software_factory");
+    const on = { kind: "factory_on" as const, limits: null, own: false };
+    const next = save({ busy: false, step: "switch_on" }, kept, on);
+    tell([
+      [
+        2_500,
+        async () => {
+          save({ step: "ask", appUrl: await appPage([]) }, { kind: "app_running" });
+        },
+      ],
+    ]);
+    return next;
   };
 
   const answer = async (a: TutorialAnswer): Promise<Tutorial> => {
@@ -266,13 +315,18 @@ export function mockTutorialApi(world: MockWorld, api: FactoryApi): TutorialApi 
       case "check":
         if (t.problem?.kind === "github") signedIn = true;
         await wait(500);
+        if (t.step === "repository") return save({ proposal: propose({}) });
         return t.step === "ready" ? makeApp() : save({});
       case "add_goal":
         return save({ goals: [a.goal, ...t.goals] }, { kind: "goal_added", goal: a.goal });
       case "keep_vision":
         await wait(500);
-        return save({ step: "repository", proposal: propose({}) }, { kind: "vision_kept" });
+        return save(
+          { step: "repository", proposal: signedIn ? propose({}) : null },
+          { kind: "vision_kept" },
+        );
       case "propose": {
+        if (!signedIn) return save({ problem: github });
         const { do: _do, ...wanted } = a;
         return save({ proposal: propose(wanted) });
       }
@@ -286,31 +340,23 @@ export function mockTutorialApi(world: MockWorld, api: FactoryApi): TutorialApi 
         const { owner, name, visibility } = a.proposal;
         const repository = `${owner}/${name}`;
         const url = `https://github.com/${repository}`;
-        await factory.switchTo("software_factory");
-        const made = { kind: "repository_created" as const, repository, url, visibility };
-        save({ busy: false, step: "switch_on" }, made, {
-          kind: "factory_on",
-          limits: null,
-          own: false,
-        });
-        tell([
-          [
-            2_500,
-            async () => {
-              save({ step: "ask", appUrl: await appPage([]) }, { kind: "app_running" });
-            },
-          ],
-        ]);
-        return t;
+        factory.connect(owner, name);
+        return switchOn({ kind: "repository_created", repository, url, visibility });
       }
+      case "keep_local":
+        save({ busy: true });
+        await wait(600);
+        return switchOn({ kind: "kept_local" });
       case "ask":
         save({ step: "change" }, { kind: "asked", text: a.text });
         change(a.text);
         return t;
+      case "looked":
+        if (standing() === "dark") await nowDark("before");
+        else save({ step: "dark" }, { kind: "looked" });
+        return t;
       case "go_dark":
-        await factory.switchTo("dark_factory");
-        save({ step: "scout" }, { kind: "dark_on" });
-        scout();
+        await nowDark("guide");
         return t;
       case "skip_dark":
         return save({ step: "stop" }, { kind: "dark_skipped" });
