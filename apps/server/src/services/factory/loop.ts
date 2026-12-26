@@ -6,12 +6,13 @@ import {
   type Project,
 } from "@codeden/contracts";
 import { errorMessage } from "../errors";
-import { builderWanted, chooseAgent } from "./agent-choice";
+import { builderFor, chooseAgent } from "./agent-choice";
 import { blockedBy, issueIndex, watchBacklog } from "./backlog";
 import { budgetPaused } from "./budget-reset";
 import { archiveFinished, sweepFailedSessions } from "./cleanup";
 import { closedIssueOf, settleClosedIssues } from "./closed-issues";
-import { budgetSpend, type FactoryContext, visionOf } from "./context";
+import { budgetSpend, type FactoryContext, isStopped, visionOf } from "./context";
+import { releasedLoop, stoppedLoop } from "./controls";
 import { advanceDrain } from "./drain";
 import { fileDueFollowUps } from "./follow-ups";
 import { itemHeld, settleHolds } from "./hold";
@@ -20,6 +21,7 @@ import { classifyPending, intakeFailedChecks, intakeIssues } from "./intake";
 import { enforceItemBudgets } from "./item-budget";
 import { settleLateStarts } from "./late-start";
 import { briefLessons } from "./lessons";
+import { advanceMove } from "./moving";
 import { openPrFiles, scheduleOrder } from "./overlap";
 import { budgetExceeded, localDay, mayBuild, queueOrder } from "./policy";
 import { closeReplacedPrs } from "./rebuild";
@@ -63,13 +65,18 @@ export async function runTick(
   const project = ctx.projects.get(projectId);
   const now = ctx.now();
   let loop = ctx.store.loopOrNew(projectId, now);
-  const killed = project.killSwitch || ctx.settings.get().factory.killSwitch;
   if (!isFactoryMode(project.autonomyMode) || project.archivedAt) {
     if (loop.state !== "idle" && loop.state !== "stopped") loop = { ...loop, state: "idle" };
     return save(ctx, { ...loop, drain: null }, now);
   }
-  if (killed) return save(ctx, { ...loop, state: "stopped", drain: null }, now);
-  if (loop.state === "stopped") loop = { ...loop, state: "idle" };
+  if (isStopped(ctx, projectId)) return save(ctx, stoppedLoop(loop), now);
+  if (loop.state === "stopped") loop = releasedLoop(loop);
+
+  // Its folder got a GitHub repository: the work in progress finishes here, nothing new starts, and
+  // then it goes on there (`moving.ts`).
+  const moving = await advanceMove(ctx, project);
+  // As the move left it: its holds have their issues' numbers on GitHub now.
+  if (moving === "moved") return save(ctx, ctx.store.loopOrNew(projectId, now), now);
 
   // Day rollover: digest for the day that ended, fresh counters; a budget pause ends, and so
   // does a reset of an earlier day's budget (one made today, before this tick, stays).
@@ -105,7 +112,7 @@ export async function runTick(
   // must carry on wait until after the reviews, fixes and rebases, below). While the factory
   // drains (`drain.ts`), only the drain's own work does.
   const failedAtStart = new Set(ctx.store.items(projectId, ["failed"]).map((i) => i.id));
-  const drainedAtStart = loop.drain ? new Set(loop.drain.itemIds) : undefined;
+  const drainedAtStart = loop.drain ? new Set(loop.drain.itemIds) : moving;
   loop = await recoverInfraFailures(ctx, project, loop, { resume: false, only: drainedAtStart });
   // Work that reached the per-item spend cap stops before it takes another step, also while
   // paused or draining (in-flight work moves on then).
@@ -143,6 +150,9 @@ export async function runTick(
   settleSpecInbox(ctx, projectId);
   // The one "N merges to spot-check" item follows the merges set aside and the checks recorded.
   settleSpotCheckInbox(ctx, project);
+  // What was said about stopping while the steps above ran counts from here on.
+  if (isStopped(ctx, projectId)) return save(ctx, stoppedLoop(loop), now);
+  if (loop.drain && !ctx.store.loop(projectId)?.drain) loop = releasedLoop(loop);
   // A drain whose work is all done stops the loop here (also while paused).
   if (loop.drain) {
     loop = await advanceDrain(ctx, project, loop);
@@ -159,7 +169,7 @@ export async function runTick(
   // While draining nothing new is taken on: no intake, no classification, no scout, and only
   // the drain's own items may claim an agent (a fresh builder after its builder was lost, or a
   // rebuild). The slot order (`slots.ts`) is the same; nothing else is in it.
-  const drained = loop.drain ? new Set(loop.drain.itemIds) : undefined;
+  const drained = loop.drain ? new Set(loop.drain.itemIds) : moving;
   if (!drained) {
     loop = await intakeIssues(ctx, project, loop);
     loop = await intakeFailedChecks(ctx, project, loop);
@@ -257,7 +267,7 @@ async function assignAgents(
       ctx.store.updateItem(item.id, (i) => ({
         ...i,
         stage: "rejected",
-        reason: "The issue was closed on GitHub",
+        reason: "The issue was closed",
         finishedAt: ctx.now().toISOString(),
       }));
       continue;
@@ -306,7 +316,7 @@ async function startBuilder(
   const choice = chooseAgent(
     ctx,
     project,
-    builderWanted(item, loop.tuning),
+    builderFor(ctx, project, item, loop.tuning),
     "build",
     item.trust === "trusted" && !!item.issue,
   );

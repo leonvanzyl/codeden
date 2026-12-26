@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { messageFrom, type Session } from "@codeden/contracts";
+import { isFactoryMode, messageFrom, type Session } from "@codeden/contracts";
 import { createImageEngineRegistry, type ImageEngineRegistry } from "@codeden/providers";
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
@@ -8,6 +8,7 @@ import { noSandboxes, type SandboxService } from "../execution/sandboxes";
 import { ToolRegistry } from "../mcp/registry";
 import { McpTokenStore } from "../mcp/tokens";
 import { allTools } from "../mcp/tools";
+import { questionItem } from "../mcp/tools/shared/session-items";
 import type { HomePaths } from "../paths";
 import type { SettingsStore } from "../settings-store";
 import { AgentConfigService } from "./agent-config/agent-config-service";
@@ -15,11 +16,18 @@ import { reportedCommands } from "./agent-config/slash-commands";
 import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
 import { BrowserService } from "./browser/browser-service";
-import { ServiceError } from "./errors";
+import { DenService } from "./den/den-service";
+import { DenSwitches } from "./den/switches";
+import { errorMessage, ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
+import { RoutedFactoryPort } from "./factory/routed-port";
 import { runnerAudit } from "./factory/runner-audit";
+import { FactorySetupService } from "./factory/setup-guide";
+import { StartedRepositories } from "./factory/setup-record";
+import { TutorialStore } from "./factory/tutorial/store";
+import { TutorialService } from "./factory/tutorial/tutorial-service";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
 import { createGitBroker, type GitBroker } from "./git-broker";
@@ -28,6 +36,10 @@ import { projectTrustedAuthors } from "./github/review-trust";
 import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
+import { LocalFactoryPort } from "./local-work/factory-port";
+import { LocalMove } from "./local-work/move";
+import { LocalWork } from "./local-work/service";
+import { commitVisionWith } from "./local-work/vision";
 import { GithubServicePort } from "./orchestration/github-port";
 import {
   type OrchestrationOptions,
@@ -196,12 +208,19 @@ export interface AppServices {
   orchestration: OrchestrationService;
   /** GitHub connection, issue/PR sync, PRs and evidence (§9). */
   github: GithubService;
+  /** Every factory project's work today, for the Den (§13). */
+  den: DenService;
+  denSwitches: DenSwitches;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
   usage: UsageService;
   /** Automations: definitions, scheduler, runs and issue triage (§10). */
   automations: AutomationService;
   /** Autonomy modes and the dark-factory loop (§10.1). */
   factory: FactoryService;
+  /** Setting a project up as a factory: vision, first commit, GitHub repository, mode (§10.1). */
+  factorySetup: FactorySetupService;
+  /** The factory tutorial in the Den (§13). */
+  tutorial: TutorialService;
   previews: FactoryPreviews;
   /** Session archive and worktree cleanup (§9). */
   worktreeCleanup: WorktreeCleanup;
@@ -233,11 +252,13 @@ export function createServices(opts: ServicesOptions): AppServices {
       settings: () => opts.settings.get(),
       oneShot: runnerOneShot(opts.runner),
     });
+  const projectsDir = opts.projectsDir ?? join(userHome, "codeden-projects");
   const projects = new ProjectService({
     db: opts.db,
     store: opts.store,
     exec,
-    projectsDir: opts.projectsDir ?? join(userHome, "codeden-projects"),
+    projectsDir,
+    hasLocalWork: (projectId) => factory.ctx.move?.isNeeded(projectId) ?? false,
   });
   const sessionRepo = new SessionRepo(opts.db, opts.store);
   const uploads = new UploadStore(opts.paths.uploads);
@@ -264,6 +285,18 @@ export function createServices(opts: ServicesOptions): AppServices {
     opts.gitBroker ??
     createGitBroker({ exec, token: async () => (await github.auth.token())?.value ?? null });
   const meter = new StorageMeter(opts.paths.home);
+  const agentConfig = new AgentConfigService({
+    home: userHome,
+    projects,
+    repo: sessionRepo,
+    backupDir: join(opts.paths.backups, "agent-config"),
+    disabledHooksFile: opts.paths.disabledHooks,
+    // The proxy the session's own runner gave its agent; MCP tests stay on the home runner.
+    mcpProxyUrl: (sessionId) => runners.forSession(sessionId).mcpProxyUrl(),
+    runner: opts.runner,
+    reportedCommands: (sessionId) => reportedCommands(opts.db, sessionId),
+    isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
+  });
   const launcher = new SessionLauncher({
     allocated: (path) => meter.invalidate(path),
     beforeAllocate: async () => {
@@ -292,6 +325,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    toolServers: (session) => agentConfig.toolServers(session),
     log: opts.log,
   });
   // Before the session service: a start in a project the start-up check hasn't reached checks it.
@@ -300,6 +334,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     store: opts.store,
     repo: sessionRepo,
     onGithubChanged: (projectId) => github.sync.soon(projectId, { now: true }),
+    onGithubPending: (projectId) => {
+      const project = projects.get(projectId);
+      if (isFactoryMode(project.autonomyMode)) return factory.soon(projectId);
+      factory.ctx.move
+        ?.finish(project)
+        .catch((error: unknown) => opts.log?.(`moving to GitHub: ${errorMessage(error)}`));
+    },
     log: opts.log,
   });
   sessions = new SessionService({
@@ -317,6 +358,18 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     sandboxes,
     projectChecks: redetector,
+    ready: () => {
+      // The checks are about this computer: they say nothing about a remote runner's agents.
+      if (opts.settings.get().worktrees.remoteOnly !== "off") return null;
+      const checks = setup.lastStatus?.checks;
+      return checks
+        ? new Set(
+            checks
+              .filter((c) => c.installed && c.loggedIn && c.fix?.kind !== "upgrade")
+              .map((c) => c.id),
+          )
+        : null;
+    },
   });
   const checksLoop = new ChecksLoop({
     db: opts.db,
@@ -352,7 +405,20 @@ export function createServices(opts: ServicesOptions): AppServices {
     tokens: mcpTokens,
     log: opts.log,
   });
+  const local = new LocalWork({
+    db: opts.db,
+    events: opts.store,
+    projects,
+    repo: sessionRepo,
+    artifacts,
+    exec,
+    home: opts.paths.home,
+    runner: opts.runner,
+    runners,
+    log: opts.log,
+  });
   const github = new GithubService({
+    local,
     db: opts.db,
     store: opts.store,
     projects,
@@ -369,7 +435,12 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   // The factory and issue triage share it, so both trust the same issue authors.
-  const factoryGithub = opts.factory?.github ?? new GithubFactoryPort(github);
+  const factoryGithub =
+    opts.factory?.github ??
+    new RoutedFactoryPort(
+      new GithubFactoryPort(github),
+      new LocalFactoryPort(local, commitVisionWith(exec, opts.paths.home)),
+    );
   const trustedAuthors = projectTrustedAuthors(projects);
   const setup = new SetupService({
     exec,
@@ -456,6 +527,17 @@ export function createServices(opts: ServicesOptions): AppServices {
   const previews = new FactoryPreviews(projects, new Checkout(opts.paths.home, exec));
   const factory = new FactoryService({
     onMerged: (id) => previews.merged(id),
+    move: (items) =>
+      new LocalMove({
+        work: local,
+        items,
+        events: opts.store,
+        repo: sessionRepo,
+        github,
+        exec,
+        globalStop: () => opts.settings.get().factory.killSwitch,
+        log: opts.log,
+      }),
     placement: (project, id, trusted) =>
       sandboxes.pools.capacity(project, sandboxes.target(project), id, trusted),
     db: opts.db,
@@ -474,6 +556,46 @@ export function createServices(opts: ServicesOptions): AppServices {
     runnerAudit: runnerAudit(sessionRepo, runners, sandboxes),
     archiveSession: (id) => worktreeCleanup.archiveFactory(id),
     options: opts.factory,
+    log: opts.log,
+  });
+  const factorySetup = new FactorySetupService({
+    exec,
+    projects,
+    redetector,
+    github,
+    factory,
+    questions,
+    question: (sessionId, requestId) => questionItem(opts.db, sessionId, requestId),
+    globalStop: () => opts.settings.get().factory.killSwitch,
+    signInCommand: () => setup.loginCommand("gh").command,
+    home: opts.paths.home,
+    projectsDir,
+    prices: () => usage.settings().prices,
+    started: new StartedRepositories(opts.db, opts.store),
+  });
+  const globalStop = () => opts.settings.get().factory.killSwitch;
+  const signInCommand = () => setup.loginCommand("gh").command;
+  const tutorial = new TutorialService({
+    tutorials: new TutorialStore(opts.db, opts.store),
+    events: opts.store,
+    store: opts.store,
+    readiness: {
+      exec,
+      home: opts.paths.home,
+      setup,
+      github,
+      factory,
+      signInCommand,
+      globalStop,
+    },
+    setup: factorySetup,
+    service: factory,
+    factory: factory.ctx,
+    projects,
+    github,
+    previews,
+    usage,
+    projectsDir,
     log: opts.log,
   });
   const unwatchedApprovals = new UnwatchedApprovals({
@@ -570,6 +692,10 @@ export function createServices(opts: ServicesOptions): AppServices {
     claudeSdk,
     usage,
     factory,
+    factorySetup,
+    tutorial,
+    den: new DenService({ db: opts.db, factory: factory.ctx }),
+    denSwitches: new DenSwitches(factory),
     previews,
     worktreeCleanup,
     unwatchedApprovals,
@@ -607,18 +733,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       home: userHome,
       backupDir: join(opts.paths.backups, "files"),
     }),
-    agentConfig: new AgentConfigService({
-      home: userHome,
-      projects,
-      repo: sessionRepo,
-      backupDir: join(opts.paths.backups, "agent-config"),
-      disabledHooksFile: opts.paths.disabledHooks,
-      // The proxy the session's own runner gave its agent; MCP tests stay on the home runner.
-      mcpProxyUrl: (sessionId) => runners.forSession(sessionId).mcpProxyUrl(),
-      runner: opts.runner,
-      reportedCommands: (sessionId) => reportedCommands(opts.db, sessionId),
-      isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
-    }),
+    agentConfig,
     github,
     orchestration,
     automations,

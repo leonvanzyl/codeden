@@ -32,13 +32,16 @@ import {
   WorkType,
 } from "./factory-pipeline";
 import { FactoryFailureKind, FactoryPrEntry } from "./factory-prs";
+import { FactoryRequest } from "./factory-requests";
 import { DEFAULT_FIX_ROUNDS, DEFAULT_REVIEW_ROUNDS, withReviewRounds } from "./factory-reviews";
+import { StartedRepository } from "./factory-setup";
 import {
   DigestSpotChecks,
   FactorySpotChecks,
   SpotCheck,
   SpotCheckPercent,
 } from "./factory-spot-checks";
+import { GithubMove } from "./local-work";
 
 /**
  * The factory loop of software-factory and dark-factory projects (§10.1): work items, merge
@@ -62,14 +65,6 @@ export const FactoryScreenshots = z
   )
   .max(24);
 export type FactoryScreenshots = z.infer<typeof FactoryScreenshots>;
-
-/** Modes in which the factory loop runs. */
-export const FACTORY_MODES = ["software_factory", "dark_factory"] as const satisfies AutonomyMode[];
-
-/** True for the software factory and the dark factory. */
-export function isFactoryMode(mode: AutonomyMode): boolean {
-  return (FACTORY_MODES as readonly string[]).includes(mode);
-}
 
 /** Where a work item came from: an issue, the scout, a failed check on main, a revert. */
 export const FactoryItemSource = z.enum(["discovery", "issue", "failed_check", "revert"]);
@@ -486,8 +481,8 @@ const FactoryTuningFields = z.object({
   /** Speed only on the selected scout model. */
   scoutSpeed: ModelSpeed.nullable().optional(),
   /**
-   * Provider for the independent reviewer. `auto` (the default): a provider other than the
-   * builder's when one is available, which gives the most independent review.
+   * Provider for the independent reviewer. `auto` (the default): the app's default for reviewers
+   * (`Settings.factory.reviewer`), else the builder's. Another one gives a more independent review.
    */
   reviewerProvider: z.union([z.literal("auto"), ProviderId]).default("auto"),
   /** Model for reviewers on `reviewerProvider`; `null` (the default): that provider's default. */
@@ -642,6 +637,29 @@ export const FactoryLoop = z.object({
   tuning: FactoryTuning.prefault({}),
   /** The drain in progress ("Finish current work, then stop"); null when none runs. */
   drain: FactoryDrain.nullable().default(null),
+  /** When the last drain ended by itself, its work done; null once the factory runs again. */
+  drainedAt: Timestamp.nullable().default(null),
+  /**
+   * When the stop of the Den (`POST /api/den/stop`, §13.1) stopped a factory that ran, so that
+   * starting again from there wakes what it stopped and nothing else. Null while it runs, and from
+   * any stop that is made anywhere else, also one that comes on top of the Den's.
+   */
+  stoppedInDen: Timestamp.nullable().default(null),
+  /**
+   * A drain that was asked for and hasn't begun, because a tick was under way: written down at
+   * once, so that a restart doesn't forget it. `limitMin` as in `KillSwitchRequest`.
+   */
+  drainAsked: z
+    .object({ id: Id, limitMin: z.int().positive().nullable().optional() })
+    .nullable()
+    .default(null),
+  /**
+   * Factory sessions that were told to stop and whose agents aren't gone yet: all of them from the
+   * first moment of a stop, each until the runner says that its agent has ended. One that can't be
+   * stopped is tried again at each tick, also when the factory runs again since, and its work waits
+   * for it.
+   */
+  stillRunning: z.array(Id).default([]),
   /**
    * When the one-time sweep archived the failed factory sessions that earlier versions left
    * behind after replacing them (issue #411); null until the first tick after the upgrade has
@@ -778,7 +796,15 @@ export const VisionResponse = z.object({
 export type VisionResponse = z.infer<typeof VisionResponse>;
 
 /** `PUT /api/projects/:id/vision`. */
-export const PutVisionRequest = z.object({ contents: z.string().min(1).max(200_000) });
+export const PutVisionRequest = z.object({
+  contents: z.string().min(1).max(200_000),
+  /**
+   * What the file said when the editor loaded it (null: there was no file). When it says something
+   * else by now, the save is refused with 409 `file_changed` instead of replacing that change.
+   * Left out, it is written whatever is there.
+   */
+  expected: z.string().nullable().optional(),
+});
 export type PutVisionRequest = z.infer<typeof PutVisionRequest>;
 
 // ---------------------------------------------------------------- HTTP shapes
@@ -858,6 +884,9 @@ export type KillSwitchRequest = z.infer<typeof KillSwitchRequest>;
 /** What a client sends (`mode` may be left out). */
 export type KillSwitchRequestInit = z.input<typeof KillSwitchRequest>;
 
+/** The inbox item of agents that Stop now couldn't stop: one per project, open until they are gone. */
+export const stillRunningInboxId = (projectId: string) => `inbox:factory-running:${projectId}`;
+
 export const KillSwitchResponse = z.object({
   /** Whether the switch is on now (a drain turns it on only once it has finished). */
   on: z.boolean(),
@@ -867,6 +896,8 @@ export const KillSwitchResponse = z.object({
   draining: z.boolean().default(false),
   /** Items of the drain still in flight. */
   inFlight: z.int().nonnegative().default(0),
+  /** Agents that are still at work although they were told to stop. CodeDen keeps trying. */
+  stillRunning: z.array(Id).default([]),
 });
 export type KillSwitchResponse = z.infer<typeof KillSwitchResponse>;
 
@@ -1032,6 +1063,14 @@ export type FactoryWip = z.infer<typeof FactoryWip>;
 
 /** `GET /api/projects/:id/factory`: everything the factory panel shows. */
 export const FactoryStatus = z.object({
+  /**
+   * Where its work is kept: GitHub, or CodeDen for a project without a GitHub repository (with the
+   * commands that check its changes there).
+   */
+  tracker: z.enum(["github", "local"]).default("github"),
+  localChecks: z.array(z.string()).default([]),
+  /** The move of its local work to a GitHub repository that was connected since; else null. */
+  moving: GithubMove.nullable().default(null),
   /** Active obstacle with an actionable next step, omitted while the factory is advancing. */
   stallReason: z.string().optional(),
   projectId: Id,
@@ -1064,6 +1103,8 @@ export const FactoryStatus = z.object({
   stats: FactoryStats.prefault({}),
   consecutiveFailures: z.int().nonnegative(),
   activeSessions: z.int().nonnegative(),
+  /** Agents still at work although the factory was stopped (`FactoryLoop.stillRunning`). */
+  stillRunning: z.array(Id).default([]),
   /** The work-in-progress limit and how close the factory is to it. */
   wip: FactoryWip.prefault({}),
   /** Waiting: being classified (`candidate`) or for a free agent (`backlog`). */
@@ -1149,4 +1190,8 @@ export const FACTORY_EVENT_PAYLOADS = {
   "factory.digest.created": z.object({ digest: FactoryDigest }),
   /** A lesson recorded, recorded again (`times`) or forgotten (`removedAt`); an upsert. */
   "factory.lesson.updated": z.object({ lesson: FactoryLesson }),
+  /** An issue filed for something the user asked for in the orchestrator's chat. */
+  "factory.request.recorded": z.object({ request: FactoryRequest }),
+  /** The GitHub repository CodeDen is making for a project, one per project; an upsert. */
+  "factory.repository.updated": z.object({ repository: StartedRepository }),
 } as const;

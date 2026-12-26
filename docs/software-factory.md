@@ -8,16 +8,34 @@ Each project has an **autonomy mode**, a ladder you climb one step at a time. (T
 |---|---|---|---|
 | **Manual** | You | You | Drive every session. Automations only run when you (or a PM) start them: schedules and event triggers are paused |
 | **Assisted** (default) | You, the PM (triage) and automations | You | Review PRs and answer the inbox |
-| **Software factory** *(experimental)* | You and the people you trust, as GitHub issues | You, or CodeDen when you turn on **auto-merge** | File issues, review the pull requests |
+| **Software factory** *(experimental)* | You and the people you trust, as issues | You, or CodeDen when you turn on **auto-merge** | File issues, review the pull requests |
 | **Dark factory** *(experimental)* | The software factory's sources, plus a scheduled **scout** that reviews the app against the vision | As above | Set the vision and the limits, then step away |
 
 On the project overview or settings page, **Project mode** shows the current mode and all four choices. Select a mode to review its requirements before confirming the switch. Select the current factory mode to adjust its settings.
 
 For a shorter walk-through of what the loop does between events (its states, the merge queue, agent slots, recovery and both modes side by side), read [How the factory loop works](factory-loop.md). It's also in the app: **How it works** in the header of the factory panel and the Factory view.
 
+**New to factories?** You don't have to set one up by hand: [the orchestrator walks you through it](#set-one-up-with-the-orchestrator), or you [try it on a small app first](den.md#build-a-small-factory-together). Once one runs, you can watch all your factories and talk to them in one place, [the Den](den.md).
+
+## Set one up with the orchestrator
+
+Tell the orchestrator what you want: "Set up a software factory for the storefront", or "I want to start a new app and have a factory build it". It asks one question at a time, each with its own suggestion, and does the work in between. A project's manager can do the same for its project.
+
+1. **The project.** One you have, or a new app in a folder of its own.
+2. **The vision.** It asks what the app is, who it is for, what matters most, what must never change without you and what to stay away from. It shows you the whole draft in the chat and saves it as the project's [vision file](#the-vision-file) when you agree.
+3. **The first commit,** if the project has none yet. It holds the vision too.
+4. **GitHub, or not.** It recommends GitHub and asks once. Say no and everything stays on this computer (see [Without GitHub](#without-github)); you can connect it later. If you want it and aren't signed in, it tells you where to do that. You sign in yourself, in your browser. Never paste a password or token into the chat.
+5. **The repository,** if you chose GitHub. You get a card with the exact name, who can see it (private unless you choose otherwise) and what is pushed. Nothing is created until you say yes to that card. To change something, type it instead.
+6. **The factory.** It suggests the software factory, with a daily budget and you merging every pull request. You get a card with exactly what will be on, and it's switched on when you say yes to that.
+7. **The first change.** Ask for something small. It becomes an issue, and the factory takes it from there.
+
+Stop whenever you like: next time it picks up where you were.
+
+**What it can't do.** These steps only happen in answer to your own message. Creating a repository, taking a project out of manual mode, turning a factory on, going to a dark factory, turning auto-merge on, raising the budget and taking away or narrowing a protected area in your vision also need your yes to a card CodeDen shows you, so nothing an agent read in an issue can bring them about. Doing less happens at once when you ask. Only the project's own files are committed: a project whose folder is inside another git repository is refused, with what to do about it. CodeDen refuses a commit or a push while files look like secrets, by their name or by the keys in them, and before a push it checks the whole history, because a push publishes that too. It tells you which files. A project that keeps files in Git LFS, or has another filter that changes files on their way into git, you commit and push yourself; the setup goes on from there. The project's own `pre-push` hook doesn't run for this first push; its other hooks run as ever. An existing vision is never overwritten with something based on an older version.
+
 ## How the software factory works
 
-Issues are created outside CodeDen: by you, a teammate, or anything that files GitHub issues. The factory takes them from there:
+Work comes in as issues, on GitHub or [kept on this computer](#without-github): yours, a teammate's, or anything that files them. You can also just ask the orchestrator or the project's manager for a change, in chat or in [the Den](den.md), and the manager files the issue. The factory takes them from there:
 
 ```
                        ┌─ Bug:      Reproduce ─► Create fix ─► Review fix ─┐
@@ -36,7 +54,7 @@ Issue ─► Identify type ┼─ Feature:  Analyze ───► Implement ─�
    - **Feature: Analyze.** The agent checks whether the request already works, fits the vision and the architecture, and writes a spec with acceptance criteria (`factory_submit_analysis`). The spec is posted on the issue. A request that is already possible, unclear or out of scope stops here with a comment. With [Approve specs before building](#approve-specs-before-building) on, the spec waits for you here before anything is built.
    - **Feature: Implement.** The same agent builds it to the spec, with tests and docs.
    - **Docs: Implement docs change.** No reproduction, no analysis, and no agent review as long as the change touches only documentation: prose (`.md`, `.txt`, `.rst`) and raster images (`.png`, `.jpg`, `.gif`, `.webp`, `.ico`). A docs change that also touches MDX (its JSX and imports run when a docs site builds), SVG (it can carry scripts), config, `package.json`, lock files, CI workflows, tests, agent instructions (`CLAUDE.md`, `AGENTS.md`, anything in a dot-folder) or code is reviewed like any other change. License files are always protected (see [Protected areas](#protected-areas)).
-5. **Review.** An **independent reviewer session**, on a different provider from the author when one is available (or the one you pick under [Agents](#settings-and-limits)), checks the pull request against the issue, the spec and the vision. `request_changes`, or any failed merge check, sends the work back to the author: the **revise loop**. The reviewer may review a pull request up to **Review rounds** times (default 3: the first review, then once after each revision), and a failed check gets up to **Fix rounds** revise rounds (default 2); every revise round counts toward both. Reviews are optional: see [Turning reviews off](#turning-reviews-off). CI on the pull request's head is the authority for the full test suite. A reviewer whose own checkout can't run the tests (a broken install, timeouts under load) marks its verdict `blockers: "environment"`. That verdict never goes to the author: the reviewer gets the CI result and reviews again on the merits. If its environment stops it a second time, the item fails as an infrastructure failure, which the factory recovers by itself without using a revise round, and the next reviewer works in a clean worktree on the PR's head. A reviewer can also record [lessons](#lessons-the-factory-learns-from-its-reviews) for later builders and reviewers.
+5. **Review.** An **independent reviewer session**, on the agent that built the change (or the one you pick for reviews, under [Agents](#settings-and-limits) or for all projects in Settings), checks the pull request against the issue, the spec and the vision. `request_changes`, or any failed merge check, sends the work back to the author: the **revise loop**. The reviewer may review a pull request up to **Review rounds** times (default 3: the first review, then once after each revision), and a failed check gets up to **Fix rounds** revise rounds (default 2); every revise round counts toward both. Reviews are optional: see [Turning reviews off](#turning-reviews-off). CI on the pull request's head is the authority for the full test suite. A reviewer whose own checkout can't run the tests (a broken install, timeouts under load) marks its verdict `blockers: "environment"`. That verdict never goes to the author: the reviewer gets the CI result and reviews again on the merits. If its environment stops it a second time, the item fails as an infrastructure failure, which the factory recovers by itself without using a revise round, and the next reviewer works in a clean worktree on the PR's head. A reviewer can also record [lessons](#lessons-the-factory-learns-from-its-reviews) for later builders and reviewers.
 6. **Merge.** With every check green the pull request is **ready for you**: an inbox item, a comment on the PR, and the item waits at Merge until you merge it on GitHub. With **auto-merge** on, CodeDen squash-merges trusted work itself, through [the merge queue](#the-factory-looks-after-its-pull-requests). It watches CI on the default branch afterwards: a regression opens an automatic revert PR, pauses the loop and holds fast merges until the default branch is green again. The revert merges first on its own green CI, with no test results, screenshots or agent review needed when it is an exact revert; then the loop resumes and the reverted work goes back to its builder (see [The revert](factory-loop.md#watching-main-after-a-merge)).
 
 Every pull request carries its **test results** (a `## Test results` section in the description, or the raw output attached with `attach_evidence`) and, when UI files changed, **screenshots**. Both are merge checks.
@@ -132,6 +150,10 @@ In a dark factory, most of the code that merges has not been read by a person. T
   - A merge that was reverted before anyone checked it drops off the list; if the item merges again, it is picked again.
 - **What it tells you.** The list shows how many merges wait, and in how many of the merges checked over the last 30 days a person found a problem. The daily digest reports the same, with today's checks. The [scorecard](#the-scorecard) counts each check against the item's builder and reviewer. The item page shows its spot-check too.
 - **Nothing waits on it.** A merge waiting for a spot-check has merged. It holds up nothing: the merge counter, the queue, **PRs open at most**, a drain and the Factory view's **Needs you** lane all ignore it. Checks you never get to simply stay on the list.
+
+### All your factories in one place
+
+The dashboard and the Factory view show one project. [The Den](den.md) shows every factory project at once, full screen, around your conversation with the orchestrator. Open it with **Den** at the top of the sidebar or **Alt+Shift+D**.
 
 ### The Factory view
 
@@ -246,11 +268,36 @@ Once a work item is finished (merged, reverted, rejected or failed), the factory
 
 Work that isn't finished keeps its sessions: a pull request escalated to you, a merge whose CI on the default branch is still being watched, and an item that failed only on the size limit while its pull request is open (the PM may still allow it). A session still finishing a turn is never cut off; it is archived once the turn ends. After a **Retry** that starts over (**Rebuild**, or a retry without an open pull request), the earlier attempt's sessions are archived the same way, unless they were archived already. Its pull request (and any the factory still had to close) is closed with a link once the new attempt's pull request is open; until then the panel lists it as superseded. A retry that re-reviews the open pull request keeps the builder (a revise round needs it) and lets the earlier reviewer go. The factory archives an item's sessions only once, so a session you unarchive stays, even through a retry. The scout and its area reviewers are long-lived and never archived this way.
 
+## Without GitHub
+
+A factory needs git, a vision and a budget. **GitHub is recommended, not needed.** On GitHub there is a copy of everything off your computer, others can join in, and CI runs on GitHub's machines. Without it, nothing leaves your computer and changes merge faster.
+
+What is different in a project without a GitHub repository:
+
+- **Issues and pull requests are in CodeDen**, on the project's **Work** tab. **New issue**, there and on the Factory tab, files one; asking the project manager or the orchestrator works as everywhere. Everything you file is yours, so there are no trusted authors to set.
+- **Your checks are the CI.** CodeDen runs the `checks` from [`.codeden/project.json`](getting-started.md#optional-codedenprojectjson) on this computer, in a folder of its own, on each pull request already merged with the latest version of your main branch. Only what passes there is merged, so two changes that work alone but not together never reach it. A failed check goes back to the agent with what it printed. Without any checks a pull request merges on its review alone, so add some as soon as there is something to test.
+- **It merges into your local main branch,** as one commit per pull request. The project's folder follows at once. Changes in it that you haven't committed are never touched: if a pull request changes the same file, the merge waits and your inbox says which file it is about.
+- **Undo merge,** on a merged pull request, takes it back with a new commit and keeps everything merged since. **Close** turns an open one down.
+- **Auto-merge** is suggested when you switch such a factory on, since nothing leaves your computer and a merge can be undone. Turn it off to merge each pull request yourself.
+- **There is no other copy** of the project than the one on your disk. Back it up, or connect GitHub.
+
+It takes Git 2.38 or newer, and its agents run in worktrees on this computer (not in Docker or Upstash Box, which clone from GitHub).
+
+### Connecting GitHub later
+
+Ask the orchestrator to put the project on GitHub, or add a GitHub remote called `origin` yourself. From then on the factory works with GitHub's issues and pull requests:
+
+1. What is in progress is finished and merged here first. Nothing new starts meanwhile.
+2. The open issues are created on GitHub, with your comments, and the factory goes on with them there. Finished work stays in the factory's history, without its old numbers.
+3. From then on, pull requests go into GitHub's default branch, even if your own main branch has another name.
+
+The **Work** and **Factory** tabs show how far it is. CodeDen doesn't push for you: if your main branch has commits that aren't on GitHub, or you aren't signed in, it says so there and in the inbox, and goes on once that is done.
+
 ## Try the latest merged app
 
-Choose **Test app** on the project or pipeline, or the monitor with a play symbol on the 3D floor. Check the branch, commit and commands. **Start app** sets up a separate checkout on the computer running CodeDen. **Open app** opens the local address in your browser. Closing the dialog leaves the server running. Use **Stop** there to end it.
+Choose **Test app** on the project or pipeline, or the monitor with a play symbol on the 3D floor. Check the branch, commit and commands. **Start app** sets up a separate checkout on the computer running CodeDen. **Open app** opens the local address in your browser. Closing the dialog leaves the server running. Use **Stop** there to end it, with what it started. Programs you use yourself, such as an editor or a browser it opened, and databases stay open. The app also ends when CodeDen does, even if CodeDen is killed from the task manager.
 
-CodeDen reads `devServer` and `setup` from `.codeden/project.json` on the GitHub default branch. For example, `{"devServer":{"command":"pnpm dev","cwd":"web","port":5173},"setup":["pnpm install --frozen-lockfile"]}`. Without a configured command it looks for a root package.json with a dev or start script and picks a package manager from the lockfile. Set the port when the server does not print its URL. Keep credentials outside source control. This checkout does not copy your untracked files or .env.
+CodeDen reads `devServer` and `setup` from `.codeden/project.json` on the default branch (GitHub's, or your own in a project [without GitHub](#without-github)). For example, `{"devServer":{"command":"pnpm dev","cwd":"web","port":5173},"setup":["pnpm install --frozen-lockfile"]}`. Without a configured command it looks for a root package.json with a dev or start script and picks a package manager from the lockfile. Set the port when the server does not print its URL. Keep credentials outside source control. This checkout does not copy your untracked files or .env.
 
 Start only projects you trust. The commands and subsequent merged code run on your computer. CodeDen checks GitHub every 30 seconds while running and after factory merges. A new revision restarts the app, which can reset unsaved in-app state. Reopen or reload the browser tab if the app doesn't reconnect. Changed launch commands require another confirmation.
 
@@ -320,15 +367,15 @@ Sessions you start yourself still ask you as usual, and so does the PM when you 
 
 ## Before you switch a factory on
 
-CodeDen refuses to switch until all three are in place:
+CodeDen refuses to switch until all three are in place. The orchestrator can [set them up with you](#set-one-up-with-the-orchestrator).
 
-1. **A GitHub project.** The factory works through issues, pull requests and checks.
+1. **Git.** The project's folder is a git repository. A GitHub repository is recommended, not needed (see [Without GitHub](#without-github)).
 2. **A vision file**, `.codeden/VISION.md`, edited in the UI (**Instructions → Vision** in the project). A `VISION.md` you keep at the project root works too: CodeDen uses it when `.codeden/VISION.md` is missing, and the Vision page then edits it. When both exist, `.codeden/VISION.md` wins.
 3. **A daily budget**, in USD or tokens (or both).
 
 Strongly recommended as well:
 
-- **CI on pull requests.** CodeDen detects repositories without CI automatically. Add checks when you have a test suite to run on each pull request.
+- **CI on pull requests,** or `checks` in `.codeden/project.json` for a project without GitHub. CodeDen detects repositories without CI automatically. Add checks when you have a test suite to run on each pull request.
 - **Branch protection** on your default branch that requires those checks.
 - **An audit command** (for example `pnpm audit --prod`) for the security check.
 - **Protected areas** for anything you never want changed without you.
@@ -490,9 +537,9 @@ If an older version stopped a pull request because the repository had no CI, the
 
 ### Closed issues settle their work
 
-When an item's issue is closed on GitHub (as a duplicate, as not planned, or because another pull request resolved it) and the item failed without a pull request of its own, there's nothing left for you to decide. On its next check the factory settles it, with the reason recorded on the item:
+When an item's issue is closed (as a duplicate, as not planned, or because another pull request resolved it) and the item failed without a pull request of its own, there's nothing left for you to decide. On its next check the factory settles it, with the reason recorded on the item:
 - the issue was closed by a merged pull request that links it ("Fixes #n"): the work is done, marked **merged** with "Resolved by #n";
-- otherwise it's **rejected**, with how the issue was closed ("The issue was closed on GitHub as a duplicate", "as not planned", "as completed").
+- otherwise it's **rejected**, with how the issue was closed ("The issue was closed as a duplicate", "as not planned", "as completed").
 
 This also covers a builder that finished without a pull request because there was nothing left to do. Inbox items about it are resolved too. An item with a pull request of its own (or a rebuild's original pull request) is left to that pull request, as before: merging or closing it on GitHub finishes the item, with the merge recorded, and while it's open it waits for you. A queued item whose issue is closed is dropped before an agent starts on it. An automatic revert never is: it carries the reverted work's issue, which the merge it undoes usually closed, and the default branch stays red until it lands.
 
@@ -515,7 +562,7 @@ Settings are **enforced by the server**, never left to agent judgement. Open the
 | Merge policy (`mergePolicy`) | `fast` | With auto-merge on, what happens to a queued PR that is behind the default branch. `fast`: it merges on its own CI unless GitHub reports a conflict, and is re-tested first only when it and the new commits both changed dependency files or both changed migrations, or while the default branch is red. `strict`: it is always brought up to date and re-tested, one PR at a time. See [the merge queue](#the-factory-looks-after-its-pull-requests) |
 | Trusted authors (`trustedAuthors`) | none | GitHub logins whose issues are taken on, besides the account CodeDen uses |
 | Daily budget (USD and/or tokens) | required | The loop pauses until the next day when today's spend reaches it, unless you [reset today's budget](factory-loop.md#resetting-todays-budget) |
-| Per-item cap (`itemBudget`, USD and/or tokens) | off | An item that spends it (every session that worked on it, since it was last retried) has its sessions stopped and waits for you as stuck; Retry gives it the same again. See [Spend per item](factory-loop.md#spend-per-item) |
+| Per-item cap (`itemBudget`, USD and/or tokens) | off | An item that spends it (every session that worked on it, since it was last retried) has its sessions stopped, also in the middle of a turn, and waits for you as stuck; Retry gives it the same again. See [Spend per item](factory-loop.md#spend-per-item) |
 | Agents at once (`maxConcurrentSessions`) | 2 | The swarm: builders, reviewers, the scout and its area reviewers share it; reviews, fixes and rebases get a free agent first |
 | Auto-merges per day (`maxMergesPerDay`) | 5 | With auto-merge on, also caps the builds in flight |
 | Pause after failures (`pauseAfterConsecutiveFailures`) | 3 | Failed merge checks or reverts in a row pause the loop |
@@ -543,20 +590,20 @@ Settings are **enforced by the server**, never left to agent judgement. Open the
 | `maxIssuesPerRound` | The scout: Issues per round | `3` |
 | `builderProvider` / `builderModel` / `builderEffort` | Agents: Builder provider / Builder model / Builder effort (feature and bug builds, and docs builds unless a docs builder is chosen) | `auto` (**Automatic**: the project's provider, else the agent role's) / `null` (the provider's default) / `null` (the model's default) |
 | `docsBuilderProvider` / `docsBuilderModel` / `docsBuilderEffort` | Agents: Docs builder provider / Docs builder model / Docs builder effort (builds of docs items) | `null` (**Same as builders**) / `null` (the provider's default) / `null` (the model's default) |
-| `scoutProvider` / `scoutModel` | The scout: Scout provider / Scout model (the scout and its area reviewers) | `auto` (**Automatic**: the project's provider, else the agent role's) / `null` (the provider's default) |
-| `reviewerProvider` / `reviewerModel` / `reviewerEffort` | Agents: Reviewer provider / Reviewer model / Reviewer effort | `auto` (**Automatic**: a different provider from the builder's) / `null` (the provider's default) / `null` (the model's default) |
+| `scoutProvider` / `scoutModel` | The scout: Scout provider / Scout model (the scout and its area reviewers) | `auto` (**Automatic**: the default for **Scouts** in Settings → Providers, else the project's provider, else the agent role's) / `null` (the provider's default) |
+| `reviewerProvider` / `reviewerModel` / `reviewerEffort` | Agents: Reviewer provider / Reviewer model / Reviewer effort | `auto` (**Automatic**: the default for **Reviewers** in Settings → Providers, else the agent that built the change) / `null` (the provider's default) / `null` (the model's default) |
 | `reviewerFallback` | Agents: When the reviewer's provider is unavailable | `builder` |
 | `areas` (dark factory: the review areas the scout may use) | API only | all eight |
 | `idleGraceMin` (minutes a builder or reviewer may stay idle after its last turn, once reminded of its step, before the item or review fails) | API only | `10` |
 
-**Agents.** This section picks who builds and who reviews. A reviewer on a different provider from the builder gives the most independent review, which is what **Automatic** does. A model applies only to a provider you chose; with **Automatic**, each provider uses its default model. Changing a provider resets its model to **Provider default**.
+**Agents.** This section picks who builds and who reviews in this project. What you leave on **Automatic** follows **Settings → Providers → Defaults per role**, where you choose an agent and a model for each job once, for all your projects. One provider is enough for all of it. If you have a second one, choosing it as the reviewer gives a more independent review. A model applies only to a provider you chose; with **Automatic**, each provider uses its default model. Changing a provider resets its model to **Provider default**.
 
 **Effort** sets how hard the builder, docs builder or reviewer's model thinks: **Model default** (the default), or one of the levels the chosen model offers (Low, Medium, High and so on). It is off under **Automatic** and for a model without effort levels, and changing the provider or the model sets it back to **Model default**. Like the model, it applies only on the provider you chose: work that falls back to another provider runs at that model's default, and a level the model no longer offers is left out when the session starts.
 
 **Route work to the model it needs.** Sending simple, well-scoped work to a cheaper model and hard work to a stronger one is the main lever on agent cost. The [scorecard](#the-scorecard) shows whether the cheaper model causes rework.
 
 - **Docs builder** picks the provider and model for docs items (READMEs, guides, comments). **Same as builders** (the default) builds them like everything else. Feature and bug builds, and items not yet classified, always use the **Builder**'s choice.
-- **Scout provider** and **Scout model**, in **The scout** section of a dark factory, pick where the scout and its area reviewers run. They are long-lived sessions that read a lot of code each round, often the factory's biggest token users. **Automatic** keeps the project's provider. A scout or area reviewer already running on another provider or model is replaced by a fresh session at its next round, and the old one is archived. A session on the model an alias runs counts as the same model (Claude Code's **Haiku** runs as `claude-haiku-…`), so it isn't replaced.
+- **Scout provider** and **Scout model**, in **The scout** section of a dark factory, pick where the scout and its area reviewers run. They are long-lived sessions that read a lot of code each round, often the factory's biggest token users. **Automatic** takes the default for **Scouts** in Settings, else the project's provider. A scout or area reviewer already running on another provider or model is replaced by a fresh session at its next round, and the old one is archived. A session on the model an alias runs counts as the same model (Claude Code's **Haiku** runs as `claude-haiku-…`), so it isn't replaced.
 
 New builders, reviewers and scouts start only on an **available** provider: installed, signed in and not at its usage limit. The pickers mark the ones that aren't, and say what happens until they are:
 
@@ -577,8 +624,9 @@ Spend comes from the same ledger as the [usage reports](usage-and-costs.md).
 
 - **Per project:** **Kill switch** on the factory panel and in the Factory view's header. It offers two ways to stop:
   - **Finish current work, then stop** (offered first). The factory starts no new work: no intake or classification of new issues, no new builds, no scout rounds or area reviewers, and the scout can't file anything. The work already in flight carries on to the end of its pipeline under the usual rules: builders keep building, and their pull requests are reviewed, revised, rebased and merged as always (CI, the review, protected areas, the auto-merge setting, the limits). Reviews and merges of that work keep their place in the [slot order](#finish-before-starting), and nothing new claims a slot. Items that are only queued stay queued, untouched. Failed and escalated work waits for you as usual, without rebases or automatic re-reviews meanwhile.
-  - **Stop now**, for emergencies. One click stops the loop and **every factory session** (builders, reviewers, the scout, its area reviewers); items that were building without a pull request go back to the queue, and work with a pull request keeps its place. A spec that [waits for your approval](#approve-specs-before-building) keeps waiting, with its inbox item: its agent is stopped, and your decision picks it up again.
+  - **Stop now**, for emergencies. One click stops the loop and **every factory session** (builders, reviewers, the scout, its area reviewers); items that were building without a pull request go back to the queue, and work with a pull request keeps its place. A spec that [waits for your approval](#approve-specs-before-building) keeps waiting, with its inbox item: its agent is stopped, and your decision picks it up again. An agent that doesn't stop is asked again and then ended by force. If it still runs, the factory panel and an inbox item say so, CodeDen keeps trying, and its work stays with it, so no second agent starts on it. With an agent end the command it is running and the servers it started in its worktree. Browsers and other apps, databases, and anything CodeDen can't place stay open.
 - **Global:** **Settings → General → Global factory kill switch** stops every project's loop at once. It has no drain.
+- **All your factories, from the Den:** press the stop, or type "stop", and choose **Finish, then stop** or **Stop now** (see [Stop and start](den.md#stop-and-start)). It uses each project's own switch.
 
 While the factory drains, the header, the factory panel, and the Factory view (on the board and on Floor) show **Draining: N items in flight**. When the last of them merges, fails or comes to you, the factory stops by itself, as if you had pressed Stop now with nothing left to stop. You get one inbox notice, "Factory stopped after finishing N items", listing what happened to each item. The project manager hears it too, and sees the drain in `factory_status` and its status digest. A drain doesn't give up while anything is still moving: a revert opened because CI on the default branch failed after a merge counts as in flight. Some work doesn't hold it up:
 - **A pull request that passed every check but only you merge.** That covers every pull request with auto-merge off (the default), and work let in from an untrusted author. Its part is done and it waits for you, so the notice lists it as "ready for you to merge" and it stays open. Work that only waits for tomorrow's merge allowance still holds the drain, because the factory merges it itself.
@@ -590,7 +638,7 @@ While the factory drains, the header, the factory panel, and the Factory view (o
 - **A restart** of CodeDen keeps draining. It never quietly goes back to normal work.
 - **The API:** `POST /api/projects/:id/kill-switch` takes `{ "on": true, "mode": "drain", "drainLimitMin": 60 }`. `mode` defaults to `now`, as before, and `drainLimitMin` is optional. `{ "on": false }` releases the switch and cancels a drain, as does `POST /api/projects/:id/factory/resume`. The global switch refuses `drain` (400 `drain_per_project`).
 
-Either way, the loop stays stopped until you release the switch (**Release kill switch**). After a drain there's nothing half done to recover. A kill switch never hands work back to automations.
+Either way, the loop stays stopped until you release the switch (**Release kill switch**). If the loop was paused before you stopped it, it is paused again after that, with its reason, until you resume it. After a drain there's nothing half done to recover. A kill switch never hands work back to automations.
 
 When the loop **pauses** by itself (budget, repeated failures, a revert), resume it from the panel once you've looked at the reason; that also clears the failure count. A pause for a revert ends by itself once the revert merged and CI on the default branch is green again, or, when no revert is on its way any more (you closed it and fixed the branch yourself, or merged it on GitHub), once CI on the default branch is green. A revert whose agent couldn't start starts again on the next free agent; after 3 failed starts you get one inbox item saying so. If CI doesn't report on the revert's merge commit, or is still red there, you get one inbox item saying so. Resume once the branch is green, and the reverted work goes back to its builder.
 
@@ -613,6 +661,8 @@ Everything in the UI is also available over the local API (with the install toke
 | Route | |
 |---|---|
 | `GET /api/projects/:id/factory` | Panel status (items with their pipeline step and how long they've been in it, ignored issues, the scout, and for the Factory view: its figures in `stats`, in `viewRecent` the escalations, open or recent failures and today's merges that the capped `recent` list can leave out, and each item's `ownedPr`) |
+| `GET /api/den` | Every factory project's work today in one answer, as [the Den](den.md) shows it: the projects with their loop state, scout, spend and budget, and each piece of work with its step, what it needs from you and its day so far |
+| `GET /api/tutorial`, `POST /api/tutorial/open`, `POST /api/tutorial/answer` | [The tutorial](den.md#build-a-small-factory-together): where it is, its offer, and your answer to the step it names (409 `tutorial_moved_on` when it has moved on) |
 | `GET /api/projects/:id/factory/scorecard?days=30` | [The scorecard](#the-scorecard) over the last 7, 30 (the default) or 90 days: `builders`, `reviewers` and `pairs`, each a list of rows by provider and model. Any other `days` is a 400 |
 | `GET /api/projects/:id/factory/step-times?range=30d` | [Time per step](#time-per-step) over the last `7d`, `30d` (the default) or `all` time: `pipelines` (bug, feature, docs), each with its `steps` and their `items`, `elapsed` and `agent` time (`totalMs`, `averageMs`, `medianMs`). Any other `range` is a 400 |
 | `GET /api/projects/:id/factory/items/:itemId/step-times` | One item's time per step, all time: each step it entered, with `visits`, `elapsedMs`, `agentMs` and whether it is there now |

@@ -1,6 +1,5 @@
 import {
   type AutonomyMode,
-  type FactoryLimits,
   isFactoryMode,
   type Project,
   ROOT_VISION_FILE,
@@ -8,8 +7,9 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Check, X } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { OutdatedNote } from "@/components/common/unsaved";
 import { CheckRemoteButton } from "@/components/github/remote-check";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,9 +21,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useClient } from "@/lib/api";
+import { useAskedMode } from "@/lib/asked-mode";
 import { factoryKeys, modeErrorText, useFactoryStatus, useVision } from "@/lib/factory";
 import { cn } from "@/lib/utils";
-import { hasBudget, LimitsEditor, type TuningDraft, tuningDraft } from "./limits-editor";
+import { useUnsaved } from "@/stores/unsaved";
+import { hasBudget, LimitsEditor, tuningDraft } from "./limits-editor";
 import { MODE_LABEL, MODES } from "./meta";
 
 export function ExperimentalBadge({ className }: { className?: string }) {
@@ -48,10 +50,26 @@ function Requirement({ ok, children }: { ok: boolean; children: ReactNode }) {
   );
 }
 
+/** GitHub is worth having, and nothing waits for it. */
+function GithubAdvice({ projectId }: { projectId: string }) {
+  return (
+    <div className="mt-2 space-y-1.5 px-1 text-xs leading-relaxed text-muted-foreground">
+      <p>
+        <span className="text-foreground">GitHub is recommended, not needed.</span> It keeps a copy
+        off this computer, and others can join in. Without it CodeDen keeps the issues and pull
+        requests here and merges into your local branch. You can connect it at any time: ask CodeDen
+        in the chat, or add a GitHub remote yourself.
+      </p>
+      <CheckRemoteButton projectId={projectId} layout="inline" label="Look for a GitHub remote" />
+    </div>
+  );
+}
+
 /**
  * Pick a project's autonomy mode (§10.1). The software and dark factory are experimental and need
- * a GitHub project, a vision file and limits with a daily budget; the dialog shows what is
- * missing and edits the limits in place.
+ * git, a vision file and limits with a daily budget; the dialog shows what is
+ * missing and edits the limits in place. Closing it any other way than Cancel or Save keeps what
+ * was changed for the next time.
  */
 export function AutonomyDialog({
   project,
@@ -68,26 +86,41 @@ export function AutonomyDialog({
   const queryClient = useQueryClient();
   const vision = useVision(project.id);
   const [mode, setMode] = useState<AutonomyMode>(initialMode ?? project.autonomyMode);
-  const [limits, setLimits] = useState<FactoryLimits>(project.factoryLimits);
+  // Nothing leaves this computer and a merge can be undone, so a new factory here merges by itself
+  // unless the person turns that off before they switch it on.
+  const isNewHere = project.kind === "local" && !isFactoryMode(project.autonomyMode);
+  const suggested = useMemo(
+    () => (isNewHere ? { ...project.factoryLimits, autoMerge: true } : project.factoryLimits),
+    [isNewHere, project.factoryLimits],
+  );
+  const limitsEdit = useUnsaved(`factory-limits:${project.id}`, suggested);
+  const limits = limitsEdit.value;
   // The loop's merge-check tuning (saved with the limits).
   const status = useFactoryStatus(project.id, open);
   const savedTuning = status.data?.tuning;
-  const [tuning, setTuning] = useState<TuningDraft | null>(null);
+  const tuningEdit = useUnsaved(
+    `factory-tuning:${project.id}`,
+    useMemo(() => (savedTuning ? tuningDraft(savedTuning) : undefined), [savedTuning]),
+  );
+  const tuning = savedTuning && tuningEdit.value;
+  const dirty = limitsEdit.dirty || tuningEdit.dirty;
+  /** Bumped when the changes are dropped: some fields hold their own text. */
+  const [fresh, setFresh] = useState(0);
+  const discard = () => {
+    limitsEdit.drop();
+    tuningEdit.drop();
+    setFresh((n) => n + 1);
+  };
   useEffect(() => {
-    if (!open) return;
-    setMode(initialMode ?? project.autonomyMode);
-    setLimits(project.factoryLimits);
-  }, [open, initialMode, project.autonomyMode, project.factoryLimits]);
-  useEffect(() => {
-    if (open && savedTuning) setTuning(tuningDraft(savedTuning));
-    if (!open) setTuning(null);
-  }, [open, savedTuning]);
+    if (open) setMode(initialMode ?? project.autonomyMode);
+  }, [open, initialMode, project.autonomyMode]);
 
+  const asked = useAskedMode(project.id);
   const factory = isFactoryMode(mode);
-  const github = project.kind === "github";
+  const git = project.kind === "github" || project.isGitRepo;
   const visionOk = vision.data?.exists ?? false;
   const budgetOk = hasBudget(limits);
-  const ready = !factory || (github && visionOk && budgetOk);
+  const ready = !factory || (git && visionOk && budgetOk);
   const same = mode === project.autonomyMode;
 
   const save = useMutation({
@@ -102,6 +135,7 @@ export function AutonomyDialog({
       );
       void queryClient.invalidateQueries({ queryKey: factoryKeys.all });
       onOpenChange(false);
+      if (factory) discard();
     },
     onError: (e) => toast.error("Couldn't change the mode", { description: modeErrorText(e) }),
   });
@@ -148,14 +182,16 @@ export function AutonomyDialog({
                 className="mt-2 grid gap-1.5 rounded-lg border border-border bg-card px-3 py-2.5"
                 data-testid="mode-requirements"
               >
-                <Requirement ok={github}>
-                  A GitHub project{" "}
+                <Requirement ok={git}>
+                  Git{" "}
                   <span className="text-muted-foreground">
                     {project.kind === "github"
-                      ? `(${project.github.owner}/${project.github.repo})`
-                      : "— this folder has no GitHub remote, so there are no issues or PRs to merge"}
+                      ? `(${project.github.owner}/${project.github.repo} on GitHub)`
+                      : git
+                        ? "(a repository on this computer)"
+                        : "(this folder isn't a git repository yet)"}
                   </span>
-                  {project.kind !== "github" && (
+                  {!git && (
                     <CheckRemoteButton projectId={project.id} layout="inline" className="mt-1.5" />
                   )}
                 </Requirement>
@@ -185,16 +221,26 @@ export function AutonomyDialog({
                   A daily budget <span className="text-muted-foreground">(below)</span>
                 </Requirement>
               </ul>
+              {project.kind === "local" && git && <GithubAdvice projectId={project.id} />}
             </section>
+          )}
+          {factory && (limitsEdit.outdated || tuningEdit.outdated) && (
+            <OutdatedNote
+              what="The factory settings"
+              onDiscard={discard}
+              className="rounded-lg px-3"
+            />
           )}
           {factory && (
             <LimitsEditor
+              key={fresh}
               limits={limits}
-              onChange={setLimits}
-              tuning={tuning ?? undefined}
-              onTuningChange={setTuning}
+              onChange={limitsEdit.set}
+              tuning={tuning}
+              onTuningChange={tuningEdit.set}
               githubLogin={status.data?.githubLogin ?? null}
               dark={mode === "dark_factory"}
+              local={project.kind === "local"}
               projectId={project.id}
             />
           )}
@@ -205,11 +251,23 @@ export function AutonomyDialog({
             </p>
           )}
         </div>
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            Cancel
+        <DialogFooter className="items-center">
+          {factory && dirty && (
+            <span className="mr-auto text-xs text-muted-foreground" role="status">
+              You have unsaved changes
+            </span>
+          )}
+          <Button
+            variant="ghost"
+            onClick={() => {
+              discard();
+              onOpenChange(false);
+            }}
+          >
+            {factory && dirty ? "Discard changes" : "Cancel"}
           </Button>
           <Button
+            data-asked={asked === mode || undefined}
             disabled={!ready || save.isPending || (same && !factory)}
             onClick={() => save.mutate()}
           >

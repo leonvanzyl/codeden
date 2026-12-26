@@ -23,6 +23,7 @@ import {
   ServerToClientMessage,
   Session,
   SessionOptions,
+  SessionSnapshot,
   Settings,
   SetupCheck,
   Snapshot,
@@ -472,6 +473,7 @@ describe("provider contracts", () => {
       cwd: "/tmp/x",
       autonomy: "auto",
       mcpServers: [{ transport: "http", name: "codeden", url: "http://127.0.0.1:1234/mcp" }],
+      toolServers: [{ command: "npx", args: ["-y", "some-server"] }],
     });
     expect(opts.planMode).toBe(false);
     expect(opts.forkFrom).toBeUndefined();
@@ -583,6 +585,11 @@ describe("ui websocket", () => {
         lastError: null,
       },
     });
+    const session = { seq: 3, session: sampleSession, threads: [], turns: [], items: [] };
+    // An older server sends no usage.
+    expect(roundTrip(SessionSnapshot, session).usage).toBeUndefined();
+    const usage = { contextTokens: 84_000, contextWindow: 200_000 };
+    expect(roundTrip(SessionSnapshot, { ...session, usage }).usage).toEqual(usage);
   });
 });
 

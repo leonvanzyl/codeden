@@ -10,11 +10,13 @@ import {
   sessions,
 } from "../db/schema";
 import { applyFactoryProjection } from "../services/factory/projection";
+import { applyTutorialProjection } from "../services/factory/tutorial/store";
 import {
   applyGithubProjection,
   githubRepoChanged,
   resetGithubProjection,
 } from "../services/github/projection";
+import { applyLocalWorkProjection } from "../services/local-work/projection";
 import { applyOrchestrationProjection } from "../services/orchestration/projection";
 import { indexUnfinishedItems } from "../services/search/index-writer";
 import { applyUsageReport } from "../services/usage/ledger";
@@ -126,11 +128,21 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "review.submitted":
       applyGithubProjection(tx, e);
       return [];
+    case "local.change.saved":
+    case "local.comment.added":
+    case "local.checks.finished":
+      applyLocalWorkProjection(tx, e);
+      return [];
     case "factory.loop.updated":
     case "factory.item.updated":
     case "factory.digest.created":
     case "factory.lesson.updated":
+    case "factory.request.recorded":
+    case "factory.repository.updated":
       applyFactoryProjection(tx, e);
+      return [];
+    case "tutorial.updated":
+      applyTutorialProjection(tx, e);
       return [];
     case "runner.registered":
     case "runner.deleted":
