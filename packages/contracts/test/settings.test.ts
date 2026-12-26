@@ -11,6 +11,20 @@ describe("Settings.providers.disabled", () => {
   });
 });
 
+describe("Settings.autonomy.agentsUnrestrictedProjects", () => {
+  it("defaults to no project, so older settings files still parse, and round-trips project ids", () => {
+    expect(defaultSettings().autonomy.agentsUnrestrictedProjects).toEqual([]);
+    expect(Settings.parse({ autonomy: { default: "full" } }).autonomy).toEqual({
+      default: "full",
+      agentsUnrestrictedProjects: [],
+    });
+    const parsed = Settings.parse({ autonomy: { agentsUnrestrictedProjects: ["p1", "p2"] } });
+    expect(parsed.autonomy.agentsUnrestrictedProjects).toEqual(["p1", "p2"]);
+    expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    expect(() => Settings.parse({ autonomy: { agentsUnrestrictedProjects: [""] } })).toThrow();
+  });
+});
+
 describe("Settings.models", () => {
   it("defaults to no favourites or hidden models, so older settings files still parse", () => {
     expect(defaultSettings().models).toEqual({ favorites: [], hidden: {}, custom: {} });

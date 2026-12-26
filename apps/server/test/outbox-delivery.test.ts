@@ -1,7 +1,12 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentEventToNewEvent, type Session, type UserInput } from "@codeden/contracts";
+import {
+  agentEventToNewEvent,
+  defaultSettings,
+  type Session,
+  type UserInput,
+} from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Database, openDatabase } from "../src/db/client";
 import { EventStore } from "../src/events/store";
@@ -64,6 +69,7 @@ function service(opts: { status: Session["status"]; send: (text: string) => Prom
       resolveAttachments: (i: UserInput) => i,
     },
     outboxRetryMs: 1_000,
+    settings: { get: () => defaultSettings() },
   } as unknown as SessionServiceDeps);
   return { sessions, launcher, sent };
 }

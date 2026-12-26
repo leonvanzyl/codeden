@@ -174,6 +174,7 @@ export function createApi(ctx: ApiContext) {
           }
         }
         const before = s.settings.get().providers;
+        const wasUnrestricted = s.settings.get().autonomy.agentsUnrestrictedProjects;
         let settings: ReturnType<typeof s.settings.update>;
         try {
           settings = s.settings.update(patch);
@@ -187,6 +188,17 @@ export function createApi(ctx: ApiContext) {
         // logged by the role sessions.
         if (patch.providers || patch.worktrees?.remoteOnly)
           void s.orchestration.roles.applyProviderSettings(before);
+        // A project whose agents may no longer run Unrestricted: its open agent work goes to Full.
+        const kept = settings.autonomy.agentsUnrestrictedProjects;
+        const turnedOff = wasUnrestricted.filter((id) => !kept.includes(id));
+        if (turnedOff.length > 0) {
+          void s.sessions
+            .lowerUnrestricted(turnedOff)
+            .then((failed) => {
+              for (const line of failed) ctx.log?.(`lowering to Full: ${line}`);
+            })
+            .catch((error) => ctx.log?.(`lowering to Full: ${String(error)}`));
+        }
         return c.json(settings);
       })
       .post("/shutdown", async (c) => {

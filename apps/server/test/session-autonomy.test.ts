@@ -68,7 +68,7 @@ describe("updateSession with autonomy", () => {
 
   it("saves the level with session.updated and asks the runner to apply it", async () => {
     const runner = stubRunner();
-    const updated = await updateSession(repo, runner.port, session.id, { autonomy: "full" });
+    const updated = await updateSession(repo, runner.port, session.id, { autonomy: "full" }, []);
     expect(updated.autonomy).toBe("full");
     expect(repo.get(session.id).autonomy).toBe("full");
     expect(runner.commands).toEqual([
@@ -86,17 +86,23 @@ describe("updateSession with autonomy", () => {
 
   it("keeps model, effort and speed for the next turn while autonomy goes out at once", async () => {
     const runner = stubRunner();
-    await updateSession(repo, runner.port, session.id, {
-      autonomy: "supervised",
-      effort: "high",
-      speed: "fast",
-    });
+    await updateSession(
+      repo,
+      runner.port,
+      session.id,
+      {
+        autonomy: "supervised",
+        effort: "high",
+        speed: "fast",
+      },
+      [],
+    );
     expect(runner.commands).toEqual([
       { name: "session.configure", sessionId: session.id, autonomy: "supervised" },
     ]);
     expect(pending()).toEqual({ effort: "high", speed: "fast" });
     expect(repo.get(session.id).speed).toBe("fast");
-    await applyPendingConfig(repo, runner.port, repo.get(session.id));
+    await applyPendingConfig(repo, runner.port, repo.get(session.id), []);
     expect(runner.commands.at(-1)).toEqual({
       name: "session.configure",
       sessionId: session.id,
@@ -109,12 +115,12 @@ describe("updateSession with autonomy", () => {
   it("retries before the next turn when the runner cannot take it now", async () => {
     const runner = stubRunner();
     runner.state.failWith = "runner_unavailable";
-    const updated = await updateSession(repo, runner.port, session.id, { autonomy: "full" });
+    const updated = await updateSession(repo, runner.port, session.id, { autonomy: "full" }, []);
     expect(updated.autonomy).toBe("full");
     expect(pending()).toEqual({ autonomy: "full" });
 
     runner.state.failWith = undefined;
-    await applyPendingConfig(repo, runner.port, repo.get(session.id));
+    await applyPendingConfig(repo, runner.port, repo.get(session.id), []);
     expect(runner.commands.at(-1)).toEqual({
       name: "session.configure",
       sessionId: session.id,
@@ -126,10 +132,10 @@ describe("updateSession with autonomy", () => {
   it("drops the retry once a later change reaches the runner", async () => {
     const runner = stubRunner();
     runner.state.failWith = "timeout";
-    await updateSession(repo, runner.port, session.id, { autonomy: "full", model: "m" });
+    await updateSession(repo, runner.port, session.id, { autonomy: "full", model: "m" }, []);
     expect(pending()).toEqual({ model: "m", autonomy: "full" });
     runner.state.failWith = undefined;
-    await updateSession(repo, runner.port, session.id, { autonomy: "auto" });
+    await updateSession(repo, runner.port, session.id, { autonomy: "auto" }, []);
     expect(pending()).toEqual({ model: "m" });
   });
 });
