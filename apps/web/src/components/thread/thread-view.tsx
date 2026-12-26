@@ -6,6 +6,7 @@ import { SessionComposer } from "@/components/composer/composer";
 import { ReadOnlyBadge } from "@/components/orchestration/role-badge";
 import { ArchivedRoleNotice, isArchivedRole } from "@/components/orchestration/start-fresh";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SessionContextChip } from "@/components/usage/context-chip";
 import { SessionCostChip } from "@/components/usage/session-cost";
 import { statusLabel } from "@/lib/format";
 import {
@@ -51,7 +52,7 @@ export function ThreadView({
 }: {
   sessionId: string;
   empty?: React.ReactNode;
-  /** Replaces the thread's own header; gets its cost and actions (stop, panels, the ⋯ menu). */
+  /** Replaces the thread's own header; gets its cost, context and actions (stop, panels, ⋯). */
   header?: (actions: React.ReactNode) => React.ReactNode;
   focusItemId?: string;
 }) {
@@ -121,6 +122,7 @@ export function ThreadView({
             )}
             <ReadOnlyBadge className="hidden lg:inline-flex" />
             <SessionCostChip sessionId={session.id} className="hidden sm:inline-flex" />
+            <SessionContextChip session={session} className="hidden @[40rem]:inline-flex" />
             <ThreadActions session={session} running={running} />
           </>,
         )
