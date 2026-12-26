@@ -14,6 +14,7 @@ export { ModelCatalog } from "./models";
 export * from "./opencode";
 export { isInWorkspace, isSecretPath, type PathContext } from "./policy/paths";
 export { isProviderLoginFile, providerLoginCheck } from "./policy/provider-logins";
+export { type PullRequestCommand, pullRequestCommands } from "./policy/pull-request-commands";
 export { readOnlyCommandDenial } from "./policy/read-only";
 export {
   classifyCommand,
