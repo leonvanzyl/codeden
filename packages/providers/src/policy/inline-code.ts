@@ -137,22 +137,57 @@ const TEST_OR_PRINT = new RegExp(
 );
 /** Not a file: a URL, or text with a line break, a pipe or a quote in it. */
 const NOT_A_FILE = /^[a-z][\w+.-]*:\/\/|[\n\r|"<>]/i;
+/**
+ * Code that may expand a wildcard in a literal: a glob call (`glob.glob`, `Path.rglob`,
+ * `fs.globSync`, Deno's `expandGlob`, Ruby's `Dir[…]`), or a shell it runs (`RUNS`, `shell=True`,
+ * `qx`, `%x`; backticks in `expandsWildcards`). Not a bare `glob` inside a word (`global`).
+ */
+const EXPANDS = /\b(?:[ir]?glob(?:Sync)?|globby|expandGlob(?:Sync)?)\b|\bDir\s*\[|shell|\bqx\b|%x/i;
+/**
+ * Backticks run a shell in Perl, Ruby and PHP, and in JavaScript a tagged template may (Bun's
+ * `$`); in Python they are only text, such as Markdown in a docstring that a script edits.
+ */
+const expandsWildcards = (code: string, bin: string) =>
+  EXPANDS.test(code) || RUNS.test(code) || (interpreter(bin) !== "python" && code.includes("`"));
+/** A comment's opening, not a path: `/** text`, `/* text`, `* text`. */
+const COMMENT = /^\/?\*+\s/;
 
 /**
  * The files `code` may read: each string literal that may be a path, absolute or relative, its
  * open mode taken off (perl's `open(F, '</x')`), also inside code in a string
  * (`exec("open('/x')")`). The risk classifier judges each like a file `cat` reads
  * (`classifyRead`), so a literal naming a secrets file or CodeDen's home asks however the code
- * opens it (`open`, `readFileSync`, `File.read`, `file_get_contents`).
+ * opens it (`open`, `readFileSync`, `File.read`, `file_get_contents`). The paths are wildcards,
+ * except a comment's opening (`'/** text'`) when nothing in the code, run by `bin`, expands one
+ * (`expandsWildcards`): its `*` and `[` come escaped (`[*]`, `[[]`), a file at the root rather
+ * than every file.
  */
-export function inlineCodePaths(code: string, depth = 0): string[] {
+export function inlineCodePaths(
+  code: string,
+  bin = "",
+  depth = 0,
+  expands = expandsWildcards(code, bin),
+): string[] {
   const out: string[] = [];
   for (const text of literals(code.replace(TEST_OR_PRINT, ""))) {
-    if (depth < 2 && /["'`]/.test(text)) out.push(...inlineCodePaths(text, depth + 1));
+    if (depth < 2 && /["'`]/.test(text))
+      out.push(...inlineCodePaths(text, bin, depth + 1, expands));
     const path = text.replace(/^\+?(?:<|>>?)\s*/, "").trim();
-    if (path && !NOT_A_FILE.test(path)) out.push(path);
+    if (!path || NOT_A_FILE.test(path)) continue;
+    out.push(!expands && COMMENT.test(path) ? path.replace(/[*[]/g, "[$&]") : path);
   }
   return out;
+}
+
+/** Calls that rewrite text: `s.replace('../a', '../b')`, `re.sub(…)`, Ruby's `gsub`. */
+const TEXT_EDITS = /\.(?:replace(?:All)?|g?sub)\s*\((?:[^()]|\([^()]*\))*\)/g;
+
+/**
+ * The paths `code` names outside its text-rewriting calls (`TEXT_EDITS`): a literal found only
+ * in them is text being edited, such as an import path, more often than a file the code opens.
+ */
+export function inlineCodeFiles(code: string, bin = ""): string[] {
+  return inlineCodePaths(code.replace(TEXT_EDITS, ""), bin);
 }
 
 /** The text of each string literal in `code`, in order. */
@@ -160,11 +195,11 @@ const literals = (code: string): string[] =>
   [...code.matchAll(LITERAL)].map((m) => unquoted(m[2] as string));
 
 /**
- * Calls that run a command: `os.system`, `subprocess.run`, `execSync`, `spawn`, `system`, PHP's
- * `shell_exec` and `proc_open`, Ruby's `Open3`.
+ * Calls that run a command: `os.system`, `subprocess.run`, `execSync`, `spawn`, `os.posix_spawn`,
+ * `system`, PHP's `shell_exec` and `proc_open`, Ruby's `Open3`.
  */
 const RUNS =
-  /\b(system|popen\w*|exec\w*|spawn\w*|subprocess|check_call|check_output|passthru|shell_exec|proc_open|Open3)\b/i;
+  /\b(system|popen\w*|exec\w*|(?:posix_)?spawn\w*|subprocess|check_call|check_output|passthru|shell_exec|proc_open|Open3)\b/i;
 /** A word a shell reads as it is written. */
 const PLAIN_WORD = /^[\w@%+=:,./\\~-]+$/;
 /** More literals than this are read one by one only. */

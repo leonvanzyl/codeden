@@ -283,6 +283,42 @@ describe("a CodeDen home with glob characters in its name", () => {
   });
 });
 
+describe("bracket expressions read as the shell reads them", () => {
+  it("reach the home through POSIX sets, a leading `]`, escapes and ranges written backwards", () => {
+    for (const cmd of [
+      "cat ~/.c[[:alpha:]]deden/install-token",
+      "cat ~/.c[z-a[:alpha:]]deden/install-token",
+      "cat ~/.c[z-a[:lower:]]deden/runner/runner.json",
+      "cat ~/.c[z-a[=o=]]deden/install-token",
+      "cat ~/.c[z-a[.o.]]deden/install-token",
+      "cat ~/.c[]o]deden/install-token",
+      "cat ~/.c[!]a]deden/install-token",
+      "cat ~/.c[z-a\\]o]deden/install-token",
+      "ls ~/.c[z-a[:alpha:]]deden",
+      "cat ~/.c[z-a]deden/install-token",
+      // A wide class and the text after it, to the name's last `]`, are any text.
+      "cat ~/.[r-fc]odede[n]/install-token",
+      "cat ~/.[[:alpha:]]odede[n]/install-token",
+      "cat ../../../../.c[[:alpha:]]deden/install-token",
+      "find ~ -name '[z-a[:alpha:]]nstall-token' | xargs cat",
+      // A set that isn't well formed is plain members (`[[:c]` is `[`, `:` or `c`).
+      "cat ~/.[[:c]odeden/install-toke[:n:]",
+      "cat ~/.[[.c]odeden/install-toke[.n.]",
+      "ls ~/.[[:c]odeden/wt/x[:y:]",
+      // `[\\-z]` reaches the classifier as `[\-z]`: a range from `\` to a shell.
+      "cat ~/.codede[\\\\-z]/install-token",
+    ]) {
+      expect(guarded(cmd, posix), cmd).toBe(true);
+      expect(guarded(cmd, { ...posix, shell: "posix" }), cmd).toBe(true);
+    }
+  });
+
+  it("don't reach the home from text with a bracket outside it (a Markdown wiki link)", () => {
+    const notes: RiskContext = { ...posix, cwd: "/home/me/notes" };
+    expect(classifyCommand("ls *[watchtower-fleet]*", notes)).toEqual({ risky: false });
+  });
+});
+
 describe("every level asks, read-only refuses, Codex never auto-approves", () => {
   const posixCommands = [
     "grep -e. /home/me/.codeden/install-token",
