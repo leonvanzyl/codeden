@@ -157,6 +157,7 @@ const projectRoute = createRoute({
     tab?: ProjectTab;
     archived?: boolean;
     view?: FactoryPanelView;
+    work?: number;
   } => ({
     ...(s.newSession ? { newSession: true } : {}),
     ...(PROJECT_TABS.includes(s.tab as ProjectTab) ? { tab: s.tab as ProjectTab } : {}),
@@ -166,6 +167,8 @@ const projectRoute = createRoute({
     ...(FACTORY_VIEWS.includes(s.view as FactoryPanelView)
       ? { view: s.view as FactoryPanelView }
       : {}),
+    // The work item or change that is open, in a project that keeps them here.
+    ...(Number(s.work) > 0 ? { work: Number(s.work) } : {}),
   }),
   // `?newSession=true` opened the old New session dialog; links to it open the draft now.
   beforeLoad: ({ search, params }) => {
@@ -175,13 +178,14 @@ const projectRoute = createRoute({
   },
   component: withPage(ProjectPage, function Project() {
     const { projectId } = projectRoute.useParams();
-    const { tab, archived, view } = projectRoute.useSearch();
+    const { tab, archived, view, work } = projectRoute.useSearch();
     return (
       <ProjectPage
         key={projectId}
         projectId={projectId}
         tab={tab}
         factoryView={view}
+        work={work}
         sessionView={archived ? "archived" : "active"}
       />
     );

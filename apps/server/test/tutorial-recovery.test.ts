@@ -1,5 +1,6 @@
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { localWorkUrl } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { kinds, TutorialEnv } from "./support/tutorial-env";
 
@@ -63,10 +64,10 @@ describe("a way on, out and to start over", () => {
 
   it("starts over from anywhere, with what was made left there and stopped", async () => {
     // Someone else's folder appeared between the offer and the yes, in the middle of making it.
-    env.signedIn = false;
+    env.hasNode = false;
     await env.open();
     await env.say({ do: "agree" });
-    env.signedIn = true;
+    env.hasNode = true;
     env.git(env.home, "init", "--quiet", env.folder());
     expect((await env.say({ do: "check" })).problem?.kind).toBe("setup");
     expect((await env.say({ do: "check" })).problem?.kind).toBe("setup");
@@ -94,6 +95,50 @@ describe("a way on, out and to start over", () => {
     expect(env.server.services.previews.act).toHaveBeenLastCalledWith(id, { action: "stop" });
     expect(third.id).not.toBe(second.id);
     expect(env.repositories.has("octo/little-list-2")).toBe(true);
+  });
+});
+
+describe("GitHub, which nobody has to have", () => {
+  it("lets one go on that was saved while it still waited for a sign-in", async () => {
+    env.signedIn = false;
+    const t = await env.open();
+    const waiting = { kind: "github" as const, detail: null, fix: null };
+    const moments = [...t.moments, { kind: "agreed" as const, at: t.createdAt }];
+    const saved = { ...t, step: "ready" as const, problem: waiting, moments };
+    env.server.services.store.append([
+      { type: "tutorial.updated", sessionId: null, payload: { tutorial: saved } },
+    ]);
+    expect(await env.open()).toMatchObject({ id: t.id, step: "vision", problem: null });
+  });
+
+  it("goes on with the same change when the app moves there in the middle of it", async () => {
+    await env.untilRepository();
+    await env.say({ do: "keep_local" });
+    const id = await env.appRuns();
+    await env.say({ do: "ask", text: "Make it green" });
+    const set = env.takenOn(id, localWorkUrl(id, 1));
+    await env.look();
+    // Its number there is its own, and another issue has the one it had here.
+    const issue = { number: 7, url: "https://github.com/octo/little-list/issues/7" };
+    set({ issue, workKey: "issue:7", mergedAt: new Date().toISOString(), mergeSha: "second" });
+    set({ stage: "merged" });
+    env.app = { ...env.app, sha: "second" };
+    expect((await env.look()).step).toBe("look");
+  });
+
+  it("files a request once here too, when the server stopped right after filing it", async () => {
+    await env.untilRepository();
+    await env.say({ do: "keep_local" });
+    const id = await env.appRuns();
+    const before = env.now();
+    const { github } = env.server.services;
+    const filed = await env.say({ do: "ask", text: "Make it green" });
+    const asked = { ...filed, moments: filed.moments.slice(0, before.moments.length + 1) };
+    env.server.services.store.append([
+      { type: "tutorial.updated", sessionId: null, payload: { tutorial: asked } },
+    ]);
+    expect((await env.look()).moments.at(-1)).toMatchObject({ kind: "filed", number: 1 });
+    expect(await github.listIssues(id)).toHaveLength(1);
   });
 });
 
@@ -157,7 +202,7 @@ describe("one that was abandoned", () => {
   });
 
   it("looks for what is missing on this computer only when it is asked to", async () => {
-    env.signedIn = false;
+    env.hasNode = false;
     await env.open();
     await env.say({ do: "agree" });
     env.ran.length = 0;
@@ -303,7 +348,7 @@ describe("a server that stops", () => {
     const unhandled: unknown[] = [];
     const note = (error: unknown) => unhandled.push(error);
     process.on("unhandledRejection", note);
-    env.signedIn = false;
+    env.hasNode = false;
     await env.open();
     await env.say({ do: "agree" });
     let go = () => {};

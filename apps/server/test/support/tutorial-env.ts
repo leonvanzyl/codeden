@@ -12,6 +12,7 @@ import type {
 import { expect, vi } from "vitest";
 import { type RunningServer, startServer } from "../../src";
 import { type Exec, runTool } from "../../src/services/exec";
+import { sampleSession } from "../helpers";
 import { removeTree } from "./remove-tree";
 
 /**
@@ -45,6 +46,7 @@ export class TutorialEnv {
   /** What the app is doing. */
   app: FactoryPreview = IDLE;
   signedIn = true;
+  hasNode = true;
   pushFails = false;
   /** GitHub does the next thing it is asked to create, and its answer never arrives. */
   losesReply = false;
@@ -111,7 +113,7 @@ export class TutorialEnv {
     });
     if (command === "gh")
       return args[0] === "auth" ? says(GH_TOKEN, this.signedIn ? 0 : 1) : says("https");
-    if (command === "node") return says("v24.5.0");
+    if (command === "node") return says("v24.5.0", this.hasNode ? 0 : 1);
     if (command !== "git") return { ...says("", 1), notFound: true };
     const pushing = args.includes("push");
     if (pushing && this.pushFails) return { ...says("", 1), stderr: "remote: no route to host" };
@@ -225,7 +227,7 @@ export class TutorialEnv {
     return body.tutorial;
   };
 
-  /** Up to the question about the repository. */
+  /** Up to the question about where to keep the app. */
   async untilRepository(): Promise<Tutorial> {
     await this.open();
     await this.say({ do: "agree" });
@@ -236,7 +238,12 @@ export class TutorialEnv {
   async untilAsk(): Promise<string> {
     const { proposal } = await this.untilRepository();
     if (!proposal) throw new Error("no proposal");
-    await this.say({ do: "create_repository", proposal });
+    expect(await this.say({ do: "create_repository", proposal })).toMatchObject({ problem: null });
+    return this.appRuns();
+  }
+
+  /** The app comes up for the first time, and the person is asked for a change. */
+  async appRuns(): Promise<string> {
     this.runApp();
     expect((await this.look()).step).toBe("ask");
     return this.now().projectId ?? "";
@@ -249,10 +256,42 @@ export class TutorialEnv {
       : IDLE;
   }
 
+  /**
+   * Submits a change to the app as its agent would, from a branch of its own in the project's
+   * folder, and returns its number. The runner that would commit and check it is a stand-in.
+   */
+  async submitHere(projectId: string, issue: number, files: Record<string, string>) {
+    const { github, projects, runner, sessionRepo } = this.server.services;
+    vi.spyOn(runner, "request").mockImplementation((async ({ name }: { name: string }) =>
+      name === "git.status"
+        ? { branch: null, ahead: 0, behind: 0, files: [] }
+        : { exitCode: 0, timedOut: false, cancelled: false, durationMs: 1, output: "" }) as never);
+    const app = projects.get(projectId).path;
+    const cwd = join(this.home, "worktree");
+    this.git(app, "worktree", "add", "--quiet", "-b", "codeden/green", cwd, "main");
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(cwd, name), text);
+    this.commit(cwd, "Make it green");
+    const session = { ...sampleSession, id: "s-builder", projectId, cwd, worktreePath: cwd };
+    sessionRepo.create(
+      { ...session, branch: "codeden/green", pr: null, issue: null, status: "idle" },
+      { workspaceMode: "worktree", workspaceFallback: null, forced: null, queuedBehind: [] },
+    );
+    return github.createPullRequest(session.id, { title: "Make it green", issue });
+  }
+
+  commit(dir: string, message: string): void {
+    const ada = ["-c", "user.name=Ada", "-c", "user.email=ada@example.com"];
+    this.git(dir, "add", "--all");
+    this.git(dir, ...ada, "commit", "--quiet", "-m", message);
+  }
+
   /** The factory takes the filed issue on. */
-  takenOn(projectId: string): (patch: Partial<FactoryItem>) => void {
+  takenOn(
+    projectId: string,
+    url = "https://github.com/octo/little-list/issues/1",
+  ): (patch: Partial<FactoryItem>) => void {
     const { data } = this.server.services.factory;
-    const issue = { number: 1, url: "https://github.com/octo/little-list/issues/1", title: "x" };
+    const issue = { number: 1, url, title: "x" };
     const { id } = data.createItem({
       projectId,
       workKey: "issue:1",

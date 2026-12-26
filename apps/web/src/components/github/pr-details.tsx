@@ -1,8 +1,8 @@
 import type { GithubPrDetails } from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, ExternalLink, GitMerge, MessageSquare } from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowUpRight, ExternalLink, GitMerge, MessageSquare, Undo2 } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { Markdown } from "@/components/thread/markdown";
 import { Button } from "@/components/ui/button";
@@ -50,7 +50,7 @@ function MergeButton({ pr }: { pr: GithubPrDetails }) {
       client.github.merge(pr.id, { method: "squash", sha: pr.headSha ?? undefined }),
     onSuccess: (r) => {
       if (r.merged) toast.success(`Merged #${pr.number}`);
-      else toast.error("GitHub did not merge the pull request");
+      else toast.error("The pull request did not merge");
       void queryClient.invalidateQueries({ queryKey: ["github"] });
     },
     onError: (e) => toast.error("Couldn't merge", { description: e.message }),
@@ -80,6 +80,81 @@ function MergeButton({ pr }: { pr: GithubPrDetails }) {
   );
 }
 
+/** Turn down a pull request that CodeDen keeps itself; one on GitHub is closed there. */
+function CloseButton({ pr }: { pr: GithubPrDetails }) {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const close = useMutation({
+    mutationFn: () => client.github.closePr(pr.id),
+    onSuccess: () => {
+      toast.success(`Closed #${pr.number}`, { description: "Its branch is kept." });
+      void queryClient.invalidateQueries({ queryKey: ["github"] });
+    },
+    onError: (e) => toast.error("Couldn't close it", { description: e.message }),
+  });
+  if (!pr.local || (pr.state !== "open" && pr.state !== "draft")) return null;
+  return (
+    <Button size="sm" variant="ghost" onClick={() => close.mutate()} disabled={close.isPending}>
+      Close
+    </Button>
+  );
+}
+
+/** Take back the merge of a pull request that CodeDen keeps itself, with a commit of its own. */
+function UndoButton({ pr }: { pr: GithubPrDetails }) {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const [asking, setAsking] = useState(false);
+  const undo = useMutation({
+    mutationFn: () => client.github.undo(pr.id),
+    onSuccess: () => {
+      toast.success(`Undid #${pr.number}`, { description: "What merged since is still there." });
+      void queryClient.invalidateQueries({ queryKey: ["github"] });
+    },
+    onError: (e) => toast.error("Couldn't undo it", { description: e.message }),
+    onSettled: () => setAsking(false),
+  });
+  if (!pr.local || pr.state !== "merged") return null;
+  if (pr.local.undoneSha) return <span className="text-2xs text-muted-foreground">Undone</span>;
+  if (!asking)
+    return (
+      <Button size="sm" variant="outline" onClick={() => setAsking(true)}>
+        <Undo2 /> Undo merge
+      </Button>
+    );
+  return (
+    <span className="flex flex-wrap items-center gap-2 text-xs">
+      Take this change out of {pr.baseBranch} again?
+      <Button size="sm" onClick={() => undo.mutate()} disabled={undo.isPending}>
+        {undo.isPending ? "Undoing…" : "Undo merge"}
+      </Button>
+      <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
+        Keep it
+      </Button>
+    </span>
+  );
+}
+
+/** The title, a link to the pull request where it is on GitHub. */
+function Title({ pr }: { pr: GithubPrDetails }) {
+  const text = (
+    <span className="flex-1 text-[14px] font-medium group-hover:underline">
+      {pr.title} <span className="font-normal text-muted-foreground">#{pr.number}</span>
+    </span>
+  );
+  if (pr.local) return <p className="flex items-start gap-2">{text}</p>;
+  return (
+    <button
+      type="button"
+      onClick={() => platform.openExternal(pr.url)}
+      className="group flex w-full items-start gap-2 text-left"
+    >
+      {text}
+      <ExternalLink className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+    </button>
+  );
+}
+
 function LinkedSession({ sessionId }: { sessionId: string }) {
   const session = useSession(sessionId);
   return (
@@ -91,6 +166,41 @@ function LinkedSession({ sessionId }: { sessionId: string }) {
       Session: {session?.title ?? session?.purpose ?? sessionId.slice(0, 8)}
       <ArrowUpRight className="size-3" />
     </Link>
+  );
+}
+
+/** What people and tools said on GitHub. */
+function Reviews({ pr }: { pr: GithubPrDetails }) {
+  return (
+    <Section title={`Reviews · ${pr.reviews.length}`}>
+      {pr.reviews.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No reviews yet.</p>
+      ) : (
+        <div className="space-y-2">
+          {pr.reviews.map((r) => (
+            <div key={r.id} className="rounded-lg border border-border px-3 py-2">
+              <div className="flex items-center gap-2 text-2xs">
+                <MessageSquare className="size-3 text-muted-foreground" />
+                <span className="font-medium">{r.author ?? "someone"}</span>
+                <span
+                  className={cn(
+                    "text-muted-foreground",
+                    r.state === "approved" && "text-status-done",
+                    r.state === "changes_requested" && "text-status-failed",
+                  )}
+                >
+                  {r.state.replace("_", " ")}
+                </span>
+                {r.submittedAt && (
+                  <span className="ml-auto text-muted-foreground">{ago(r.submittedAt)}</span>
+                )}
+              </div>
+              {r.body && <p className="mt-1 text-xs text-muted-foreground">{r.body}</p>}
+            </div>
+          ))}
+        </div>
+      )}
+    </Section>
   );
 }
 
@@ -129,16 +239,7 @@ export function PrDetailsView({
   return (
     <div className="space-y-5" data-testid="pr-details">
       <div className="space-y-2">
-        <button
-          type="button"
-          onClick={() => platform.openExternal(pr.url)}
-          className="group flex w-full items-start gap-2 text-left"
-        >
-          <span className="flex-1 text-[14px] font-medium group-hover:underline">
-            {pr.title} <span className="font-normal text-muted-foreground">#{pr.number}</span>
-          </span>
-          <ExternalLink className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-        </button>
+        <Title pr={pr} />
         <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
           <PrStateBadge state={pr.state} />
           <ChecksBadge checks={pr.checks} />
@@ -151,6 +252,8 @@ export function PrDetailsView({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <MergeButton pr={pr} />
+          <CloseButton pr={pr} />
+          <UndoButton pr={pr} />
           {pr.mergeable === "conflicting" && (
             <span className="text-2xs text-status-failed">Merge conflicts</span>
           )}
@@ -165,7 +268,9 @@ export function PrDetailsView({
 
       <Section title={`Checks · ${pr.checks.total}`}>
         {pr.checks.total === 0 ? (
-          <p className="text-xs text-muted-foreground">No checks on the head commit.</p>
+          <p className="text-xs text-muted-foreground">
+            {pr.local ? "This project has no checks." : "No checks on the head commit."}
+          </p>
         ) : (
           <div className="divide-y divide-border rounded-lg border border-border">
             {pr.checks.checks.map((c) => (
@@ -183,37 +288,18 @@ export function PrDetailsView({
             ))}
           </div>
         )}
+        {pr.local?.failures.map((f) => (
+          <details key={f.command} className="rounded-lg border border-border text-xs">
+            <summary className="cursor-pointer px-3 py-1.5">What {f.command} printed</summary>
+            <pre className="max-h-72 overflow-auto border-t border-border px-3 py-2 font-mono text-[12px] whitespace-pre-wrap">
+              {f.output.trim() || "Nothing"}
+            </pre>
+          </details>
+        ))}
       </Section>
 
-      <Section title={`Reviews · ${pr.reviews.length}`}>
-        {pr.reviews.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No reviews yet.</p>
-        ) : (
-          <div className="space-y-2">
-            {pr.reviews.map((r) => (
-              <div key={r.id} className="rounded-lg border border-border px-3 py-2">
-                <div className="flex items-center gap-2 text-2xs">
-                  <MessageSquare className="size-3 text-muted-foreground" />
-                  <span className="font-medium">{r.author ?? "someone"}</span>
-                  <span
-                    className={cn(
-                      "text-muted-foreground",
-                      r.state === "approved" && "text-status-done",
-                      r.state === "changes_requested" && "text-status-failed",
-                    )}
-                  >
-                    {r.state.replace("_", " ")}
-                  </span>
-                  {r.submittedAt && (
-                    <span className="ml-auto text-muted-foreground">{ago(r.submittedAt)}</span>
-                  )}
-                </div>
-                {r.body && <p className="mt-1 text-xs text-muted-foreground">{r.body}</p>}
-              </div>
-            ))}
-          </div>
-        )}
-      </Section>
+      {/* The factory's review of one that is kept here is on its item. */}
+      {!pr.local && <Reviews pr={pr} />}
 
       <Section
         title={`Files changed · ${pr.changedFiles}`}

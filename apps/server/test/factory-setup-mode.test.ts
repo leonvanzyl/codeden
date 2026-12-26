@@ -41,11 +41,17 @@ const now = () => {
 
 describe("letting a factory do more by itself", () => {
   it("asks nobody while something is missing", async () => {
-    const on = { projectId, mode: "software_factory", dailyBudgetUsd: 10 };
-    expect(await env.refused(TOOL, on)).toContain("GitHub project");
-    onGithub("assisted");
     expect(await env.refused(TOOL, { projectId, mode: "dark_factory" })).toContain("daily budget");
     expect(env.questions()).toHaveLength(0);
+  });
+
+  it("turns one on without GitHub, on a card that says where its work stays", async () => {
+    const asked = env.call(TOOL, { projectId, mode: "software_factory", dailyBudgetUsd: 10 });
+    const question = await env.nextQuestion();
+    expect(env.card(question)).toContain("all of this stays on this computer");
+    await env.answer(question, ["Turn on the software factory: you merge, $10 daily budget"]);
+    expect(JSON.parse((await asked).text)).toMatchObject({ status: "switched" });
+    expect(now()).toMatchObject({ mode: "software_factory", dailyBudget: { usd: 10 } });
   });
 
   it("changes nothing until the person says yes to a card that says all of it", async () => {

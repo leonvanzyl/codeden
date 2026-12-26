@@ -31,6 +31,8 @@ describe("setting up a factory", () => {
         signInCommand: "gh auth login",
       },
       vision: { exists: true, path: ".codeden/VISION.md", committed: true },
+      tracker: "local",
+      checks: ["npm test"],
       mode: "assisted",
       dailyBudget: {},
       autoMerge: false,
