@@ -56,14 +56,17 @@ describe("changes of a project without GitHub", () => {
       body: "",
       labels: [],
     });
+    const finishChecks = env.holdChecks();
     const session = agent({ "one.txt": "uno\n" });
     const { number } = await env.work.changes.submit(env.project, session, {
       title: "Say uno",
       issue,
     });
-    await expect(merge(number)).rejects.toThrow("modified");
-    await checked(number, "success");
     const before = main();
+    await expect(merge(number)).rejects.toThrow("modified");
+    expect(main()).toBe(before);
+    finishChecks();
+    await checked(number, "success");
     const { sha } = await merge(number);
     expect(main()).toBe(sha);
     expect(env.git("rev-parse", "main^")).toBe(before);

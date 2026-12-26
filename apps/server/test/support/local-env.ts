@@ -34,9 +34,11 @@ export interface LocalEnv extends FactoryEnv {
   work: LocalWork;
   /** Commands the checks ran, in order. */
   checked: string[];
-  /** Issues created on GitHub by the move, in order; its first number is 101. */
+  /** Checks started from now on don't finish before the function it returns is called. */
+  holdChecks: () => () => void;
   /** GitHub's repositories and their default branch; null while one is empty. */
   branches: Record<string, string | null>;
+  /** Issues created on GitHub by the move, in order; the first one is #3. */
   there: { title: string; body: string; labels: string[] }[];
   git: (...args: string[]) => string;
   /** Commit files on a branch of its own, in the session's worktree, as its agent would. */
@@ -51,12 +53,19 @@ export function createLocalEnv(): LocalEnv {
   let work: LocalWork | undefined;
   const checked: string[] = [];
   const there: LocalEnv["there"] = [];
+  let held: Promise<void> | undefined;
+  const holdChecks = () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    held = promise;
+    return resolve;
+  };
   const gone = () => new ServiceError(404, "github_not_found", "Not Found");
   const runner = {
     isConnected: () => true,
     request: async (command: RunnerCommand) => {
       if (command.name === "check.run") {
         checked.push(command.command);
+        await held;
         const ran = spawnSync(command.command, {
           cwd: command.cwd,
           shell: true,
@@ -165,6 +174,6 @@ export function createLocalEnv(): LocalEnv {
     return env.repo.update(sessionId, (s) => ({ ...s, branch, cwd }));
   };
   const branches = { app: "main" };
-  const own = { app, work: work as LocalWork, checked, branches, there, git, commitAs };
+  const own = { app, work: work as LocalWork, checked, holdChecks, branches, there, git, commitAs };
   return Object.assign(env, own);
 }
