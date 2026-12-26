@@ -53,6 +53,10 @@ const SERVER_PROCESS_TESTS = [
   "test/runner-lifecycle.test.ts",
   "test/restart-recovery.test.ts",
   "test/factory-setup-keeps.test.ts",
+  "test/factory-flow.test.ts",
+  "test/orchestration.test.ts",
+  "test/automations.test.ts",
+  "test/unrestricted-forks.test.ts",
 ];
 
 /**

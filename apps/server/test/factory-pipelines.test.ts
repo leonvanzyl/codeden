@@ -1,16 +1,7 @@
-import type { FactoryItem, ReviewVerdictInit } from "@codeden/contracts";
-import { pipelineStep, ReviewVerdict } from "@codeden/contracts";
+import type { FactoryItem } from "@codeden/contracts";
+import { pipelineStep } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
-
-const APPROVE: ReviewVerdictInit = {
-  verdict: "approve",
-  summary: "Meets the criteria",
-  criteria: [{ criterion: "Works", met: true }],
-  vision: { aligned: true },
-  tests: { adequate: true },
-  security: { concerns: [] },
-};
 
 let env: FactoryEnv;
 afterEach(() => env?.close());
@@ -35,11 +26,6 @@ async function openPr(id: string, files: string[], opts: { body?: string } = {})
   await env.setStatus(sessionId, "idle");
   await tick();
   return pr;
-}
-
-function approve(id: string) {
-  const session = env.repo.get(item(id).reviewerSessionId as string);
-  return env.factory.submitReview(session, ReviewVerdict.parse(APPROVE));
 }
 
 describe("the trust gate (§10.1)", () => {
