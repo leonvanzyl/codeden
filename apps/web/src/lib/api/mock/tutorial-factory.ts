@@ -4,6 +4,7 @@ import {
   type FactoryStatus,
   FactoryWorkItem,
   type Item,
+  localWorkUrl,
   type PipelineStep,
   type Project,
   type Tutorial,
@@ -110,6 +111,19 @@ export class TutorialFactory {
     this.world.emitDomain({ type: "project.created", sessionId: null, payload: { project } });
   }
 
+  /** It has a repository on GitHub from here on. */
+  connect(owner: string, repo: string): void {
+    const { project } = this;
+    if (!project) return;
+    const remoteUrl = `https://github.com/${owner}/${repo}.git`;
+    const github = { owner, repo, remoteUrl, defaultBranch: "main" };
+    this.world.emitDomain({
+      type: "project.updated",
+      sessionId: null,
+      payload: { project: { ...project, kind: "github", github } as Project },
+    });
+  }
+
   async switchTo(mode: "software_factory" | "dark_factory"): Promise<void> {
     const before = this.world.factory.get(this.projectId);
     const limits = { dailyBudget: { usd: 5 }, autoMerge: true, maxConcurrentSessions: 1 };
@@ -150,6 +164,13 @@ export class TutorialFactory {
     if (status) this.set(change(status));
   }
 
+  /** The address of an issue or pull request, on GitHub or in CodeDen itself. */
+  private urlOf(kind: "issues" | "pull", number: number): string {
+    return this.project?.kind === "github"
+      ? `${GITHUB}/${this.name}/${kind}/${number}`
+      : localWorkUrl(this.projectId, number);
+  }
+
   /** Files the work and returns its issue. `asked`: the moment of the person's words. */
   file(
     title: string,
@@ -159,7 +180,7 @@ export class TutorialFactory {
     this.number += 1;
     const issue = {
       number: this.number,
-      url: `${GITHUB}/${this.name}/issues/${this.number}`,
+      url: this.urlOf("issues", this.number),
       title,
     };
     const id = `fw-tutorial-${this.number}`;
@@ -255,7 +276,7 @@ export class TutorialFactory {
     this.number += 1;
     const pr = {
       number: this.number,
-      url: `${GITHUB}/${this.name}/pull/${this.number}`,
+      url: this.urlOf("pull", this.number),
       state: "open" as const,
     };
     const reviewerSessionId = this.agent("Review the change", "codex", REVIEWING);

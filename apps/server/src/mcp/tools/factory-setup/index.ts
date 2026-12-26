@@ -54,9 +54,14 @@ const NEXT: Record<FactorySetupStep, string> = {
   mode: "Agree on a daily budget, then set_autonomy_mode, which asks the user for the final yes.",
 };
 
+/** Said until a project without GitHub is a factory: the recommendation, and that it is only one. */
+const CHOICE =
+  "This project isn't on GitHub, which is recommended but not needed. If you haven't asked yet, recommend it once (factory_guide `github`): for GitHub, sign them in and create_github_repository; otherwise go on without it.";
+
 /** What to do now. A repository that is there but empty is finished, and not by everyone. */
-function whatNext({ next, github }: FactorySetupState, role: string): string {
+function whatNext({ next, github, tracker }: FactorySetupState, role: string): string {
   if (!next) return "Everything is in place.";
+  if (next === "mode" && tracker === "local") return `${CHOICE} ${NEXT.mode}`;
   if (next !== "repository" || !github.repository) return NEXT[next];
   const unfinished = `The project's \`origin\` is ${github.repository}, but GitHub has none of its commits yet.`;
   return role === "pm"
@@ -68,7 +73,7 @@ function whatNext({ next, github }: FactorySetupState, role: string): string {
 export const factorySetupStatus = defineTool({
   name: "factory_setup_status",
   description:
-    "Where a project stands on its way to being a factory, read fresh: git and its commits, the GitHub connection and as whom, the repository, the vision, the mode, the budget, how its app is started, and what is missing next with what to do about it. Call it first, and again after each step.",
+    "Where a project stands on its way to being a factory, read fresh: git and its commits, the GitHub connection and as whom, the repository, where its work is kept (`tracker`), what checks its changes, the vision, the mode, the budget, how its app is started, and what is missing next with what to do about it. Call it first, and again after each step.",
   roles: ["orchestrator", "pm"],
   scope: "global",
   alwaysLoad: true,

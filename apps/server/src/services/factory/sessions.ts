@@ -17,13 +17,15 @@ import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { type AgentChoice, supportedEffort } from "./agent-choice";
-import type {
-  ProviderAvailability,
-  ProviderCause,
-  ProviderRunnable,
-  Unavailable,
+import {
+  type ProviderAvailability,
+  type ProviderCause,
+  type ProviderRunnable,
+  TURNED_OFF,
+  type Unavailable,
 } from "./availability";
 import { type BriefLessons, builderPrompt, NO_LESSONS, reviewerPrompt } from "./prompts";
+import { localBrief } from "./prompts-local";
 import { revertPrompt } from "./prompts-revert";
 import { FACTORY_STARTER, isFactorySession } from "./starter";
 
@@ -46,12 +48,27 @@ function brief(text: string): UserInput {
   return { text, attachments: [], from: "factory" };
 }
 
+/** A start in a project without a remote: every branch it names is in its own repository. */
+function here(req: StartSessionRequestInit): StartSessionRequestInit {
+  const { input, workspace } = req;
+  const baseRef = workspace?.baseRef?.replace(/^origin\//, "");
+  return {
+    ...req,
+    ...(input ? { input: { ...input, text: localBrief(input.text ?? "") } } : {}),
+    ...(workspace
+      ? { workspace: { ...workspace, fetch: false, ...(baseRef ? { baseRef } : {}) } }
+      : {}),
+  };
+}
+
 /** Where a factory session starts: a provider, and a model and effort when one is chosen. */
 type StartOn = {
   provider: string;
   model: string | null;
   effort?: ReasoningEffort | null;
   speed?: AgentChoice["speed"];
+  /** Chosen for this job: what it leaves open is the provider's default (`AgentWanted.own`). */
+  own?: boolean;
 };
 
 /**
@@ -108,11 +125,10 @@ export interface FactorySessionsDeps {
   disabled: () => readonly string[];
   /** Whether an agent may start on this work now: not when stopped, nor beside one that is left. */
   mayStart?: (projectId: string, workKey: string | null) => boolean;
+  /** Whether the project's work is kept on this computer: no remote to fetch from (§9). */
+  isLocal?: (projectId: string) => boolean;
   log?: (message: string) => void;
 }
-
-/** Why a provider turned off in Settings → Providers can't take new work. */
-const TURNED_OFF: Unavailable = { reason: "turned off in Settings", until: null };
 
 /** Starts and stops the factory's agent sessions through the normal session service (§8.2). */
 export class FactorySessions {
@@ -248,7 +264,7 @@ export class FactorySessions {
    */
   private on(
     agent: StartOn,
-  ): Pick<StartSessionRequestInit, "provider" | "model" | "effort" | "speed"> {
+  ): Pick<StartSessionRequestInit, "provider" | "model" | "effort" | "speed" | "providerDefaults"> {
     const info = this.deps.runner.providers().find((p) => p.id === agent.provider);
     const effort = supportedEffort(info, agent.model, agent.effort);
     const speed = supportedSpeed(info, agent.model, agent.speed);
@@ -260,6 +276,7 @@ export class FactorySessions {
       ...(agent.provider !== "auto" ? { speed } : {}),
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
+      ...(agent.own ? { providerDefaults: true } : {}),
     };
   }
 
@@ -495,7 +512,10 @@ export class FactorySessions {
       await this.deps.sessions.steer(
         sessionId,
         brief(
-          `PR #${number} merged while you worked and may overlap your edits. At the next safe point before opening your PR, fetch the latest default branch and compare the overlapping changes. Preserve your work and theirs. Integrate only if necessary, then rerun affected tests. Never discard edits or force-push.`,
+          this.said(
+            sessionId,
+            `PR #${number} merged while you worked and may overlap your edits. At the next safe point before opening your PR, fetch the latest default branch and compare the overlapping changes. Preserve your work and theirs. Integrate only if necessary, then rerun affected tests. Never discard edits or force-push.`,
+          ),
         ),
       );
       return true;
@@ -507,7 +527,14 @@ export class FactorySessions {
   /** Send a follow-up to a session (queued behind a running turn). */
   async message(sessionId: string, text: string): Promise<void> {
     this.assertRunning(sessionId);
-    await this.deps.sessions.send(sessionId, { input: brief(text), whenBusy: "queue" }, "factory");
+    const input = brief(this.said(sessionId, text));
+    await this.deps.sessions.send(sessionId, { input, whenBusy: "queue" }, "factory");
+  }
+
+  /** A message as it reads in the session's project (`prompts-local.ts`). */
+  private said(sessionId: string, text: string): string {
+    const projectId = this.deps.repo.find(sessionId)?.session.projectId;
+    return projectId && this.deps.isLocal?.(projectId) ? localBrief(text) : text;
   }
 
   /** A message wakes a session, also one that was just stopped: not while the factory is stopped. */
@@ -567,7 +594,7 @@ export class FactorySessions {
     this.assertRunning(sessionId);
     const res = await this.deps.sessions.send(
       sessionId,
-      { input: brief(text), whenBusy: "reject" },
+      { input: brief(this.said(sessionId, text)), whenBusy: "reject" },
       "factory",
     );
     if (res.status !== "sent") throw new Error(`The message was ${res.status}, not sent`);
@@ -651,7 +678,7 @@ export class FactorySessions {
         role: "agent",
         startedBy: FACTORY_STARTER,
         workspace: { mode: "worktree" },
-        ...req,
+        ...(req.projectId && this.deps.isLocal?.(req.projectId) ? here(req) : req),
       }),
     );
   }

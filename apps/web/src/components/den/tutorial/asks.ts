@@ -12,10 +12,13 @@ import {
   endQuestion,
   type GuideOption,
   type GuideQuestion,
+  isKeptHere,
+  keepHere,
   leaveQuestion,
   leaveStopped,
+  lookQuestion,
   offerQuestion,
-  repositoryQuestion,
+  placeQuestion,
   STOPPED,
   settingsQuestion,
   startApp,
@@ -36,7 +39,8 @@ const STARTS: Partial<Record<Tutorial["step"], string[]>> = {
   vision: ["app_made"],
   repository: ["vision_kept"],
   ask: ["app_running", "dropped"],
-  dark: ["live"],
+  look: ["live"],
+  dark: ["looked", "live"],
   stopped: ["stopped"],
   leave: ["resumed", "left_stopped"],
   end: ["shown_around"],
@@ -57,11 +61,13 @@ export function questionOf(t: Tutorial): OpenQuestion | null {
   return question && { ...question, id: `${id}${about(t)}` };
 }
 
-/** A changed vision, another repository or an app that was stopped is another question. */
+/** Other agents, a changed vision, another repository or an app that was stopped is another question. */
 function about(t: Tutorial): string {
+  if (t.step === "offer")
+    return `~${JSON.stringify([t.offer.crew?.builder, t.offer.crew?.reviewer])}`;
   if (t.step === "vision") return `~${t.goals.length}`;
   if (t.step === "repository") return `~${JSON.stringify(t.connected ?? t.proposal)}`;
-  if (t.step === "ask" && t.appStopped) return "~stopped";
+  if ((t.step === "ask" || t.step === "look") && t.appStopped) return "~stopped";
   return "";
 }
 
@@ -73,7 +79,7 @@ function stepQuestion(t: Tutorial): GuideQuestion | null {
       return visionQuestion(t);
     case "repository":
       if (t.connected) return withWaysOut(connectedQuestion(t.connected), t);
-      return t.proposal && repositoryQuestion(t.proposal);
+      return placeQuestion(t);
     case "ask": {
       const app = t.appStopped ? "stopped" : t.appUrl ? "running" : "starting";
       return askQuestion(
@@ -81,6 +87,8 @@ function stepQuestion(t: Tutorial): GuideQuestion | null {
         t.moments.some((m) => m.kind === "dropped"),
       );
     }
+    case "look":
+      return lookQuestion(t);
     case "dark":
       return darkQuestion(t);
     case "stopped":
@@ -169,8 +177,11 @@ function problemQuestion(t: Tutorial, p: TutorialProblem): GuideQuestion | null 
       };
     case "github":
       return {
-        text: "A factory works through GitHub, and you aren't signed in yet. You sign in with GitHub's own tool, in your browser. CodeDen stores no password and no token.",
-        options: toFix(p, p.fix?.kind === "login" ? "Sign in to GitHub" : undefined),
+        text: "You aren't signed in to GitHub yet. You sign in with GitHub's own tool, in your browser. CodeDen stores no password and no token. You can also keep the app on this computer, and connect GitHub later.",
+        options: [
+          ...toFix(p, p.fix?.kind === "login" ? "Sign in to GitHub" : undefined),
+          ...(t.step === "repository" ? [keepHere] : []),
+        ],
       };
     case "git_identity":
       return {
@@ -224,7 +235,10 @@ function problemQuestion(t: Tutorial, p: TutorialProblem): GuideQuestion | null 
       return settingsQuestion(t);
     case "issue":
       return {
-        text: because("I couldn't put your change on GitHub.", detail),
+        text: because(
+          isKeptHere(t) ? "I couldn't file your change." : "I couldn't put your change on GitHub.",
+          detail,
+        ),
         options: [again("Try again")],
       };
     case "budget":
@@ -249,6 +263,11 @@ function problemQuestion(t: Tutorial, p: TutorialProblem): GuideQuestion | null 
           "No agent can start right now. It goes on by itself as soon as one can.",
           detail,
         ),
+        options: [again()],
+      };
+    case "retrying":
+      return {
+        text: because("Something went wrong, and the factory tries again by itself.", detail),
         options: [again()],
       };
     case "stopped":
