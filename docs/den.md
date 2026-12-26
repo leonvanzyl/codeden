@@ -98,16 +98,23 @@ If you have never run a factory, let the Den show you one with a real little app
 First it tells you exactly what it will make, and nothing exists until you say yes:
 
 - a small to-do app in a new folder on your computer,
-- a private repository for it on your GitHub, which you confirm separately,
-- a software factory on that repository, run by your own coding agents, which merges what passes review by itself. It names who builds and who reviews; **Choose the agents** lets you pick another agent or model for each job, for all your projects. The factory works with a budget of $5 or 10 million tokens a day, whichever comes first. After that it starts nothing new; finishing what is under way can cost up to about $3 more. The tokens are there for agents whose price CodeDen doesn't know.
+- a private repository for it on your GitHub, only if you want one: it asks you about that separately,
+- a software factory for that app, run by your own coding agents, which merges what passes review by itself. It names who builds and who reviews; **Choose the agents** lets you pick another agent or model for each job, for all your projects. The factory works with a budget of $5 or 10 million tokens a day, whichever comes first. After that it starts nothing new; finishing what is under way can cost up to about $3 more. The tokens are there for agents whose price CodeDen doesn't know.
 
-If something is missing, such as a GitHub sign-in, it helps you with that first.
+If something is missing, such as Node.js, it helps you with that first.
+
+**GitHub is recommended, not needed.** Once the app has its goals, the Den asks where to keep it:
+
+- **On GitHub** you have a copy off this computer, the whole history in one place, and others can join in. The Den shows you exactly which repository it would create, and creates that one only when you say so. If you aren't signed in to GitHub, it helps you with that.
+- **On this computer** the app, its issues and its pull requests stay in CodeDen, and what passes review merges into the app's own folder. This needs Git 2.38 or newer and no account.
+
+The rest of the tutorial is the same either way, and you can connect GitHub later.
 
 If your agent reaches its usage limit on the way, the Den says until when, and the tutorial goes on by itself after that. If you chose another agent for reviews and only that one is out, the agent that built the change reviews it.
 
 Then you ask for one small change in your own words, such as "Make it green". You see it become an issue, get planned, built and reviewed, and merge. Then you look at it in your running app. Until here you have a software factory, which builds what you ask for. Next you switch it to a dark factory in the settings, or skip that part. A dark factory has a scout, which compares the app with its vision and finds something to improve by itself. You stop the factory and start it again, and see how to get to the full app and back.
 
-At the end you decide what happens to it: keep it running, stop it, remove it from CodeDen, or set up a project of your own. The folder and the repository stay yours whatever you choose.
+At the end you decide what happens to it: keep it running, stop it, remove it from CodeDen, or set up a project of your own. The folder, and the repository if there is one, stay yours whatever you choose.
 
 You can leave at any time (type "leave the tutorial", or use the cog) and carry on later where you were. Leaving doesn't stop the factory. Say **stop** if you want that too.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Tutorial, TutorialAnswerRequest } from "../src";
+import { localWorkUrl, Tutorial, TutorialAnswerRequest } from "../src";
 
 const at = "2026-12-24T10:12:00.000Z";
 
@@ -29,8 +29,10 @@ describe("the factory tutorial", () => {
       },
       moments: [
         { kind: "offered", at },
+        { kind: "kept_local", at },
         { kind: "asked", at, text: "Make it green" },
-        { kind: "filed", at, number: 1, url: "https://github.com/ada/little-list/issues/1" },
+        { kind: "filed", at, number: 1, url: localWorkUrl("p-1", 1) },
+        { kind: "picked_up", at },
       ],
       createdAt: at,
       updatedAt: at,
@@ -38,6 +40,7 @@ describe("the factory tutorial", () => {
     expect(Tutorial.parse(JSON.parse(JSON.stringify(tutorial)))).toEqual(tutorial);
     // One saved before these were kept.
     expect(tutorial).toMatchObject({ connected: null, appStopped: false });
+    expect(tutorial.moments.at(-1)).toMatchObject({ item: null });
   });
 
   it("takes a yes to a repository only with all of what was agreed to", () => {

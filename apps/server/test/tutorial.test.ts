@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { FactoryItem } from "@codeden/contracts";
+import { type FactoryItem, githubPrId, localWorkUrl } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { kinds, TutorialEnv } from "./support/tutorial-env";
 
@@ -70,17 +70,33 @@ describe("leaving", () => {
 });
 
 describe("setting up", () => {
-  it("waits for GitHub before it makes anything, and goes on once it is there", async () => {
-    env.signedIn = false;
+  it("waits for what the app needs before it makes anything, and goes on once it is there", async () => {
+    env.hasNode = false;
     await env.open();
-    expect(await env.say({ do: "agree" })).toMatchObject({
-      step: "ready",
-      problem: { kind: "github", fix: { kind: "login" } },
-    });
+    const missing = await env.say({ do: "agree" });
+    expect(missing).toMatchObject({ step: "ready", problem: { kind: "node" } });
     expect(existsSync(env.folder())).toBe(false);
-    env.signedIn = true;
+    env.hasNode = true;
     expect(await env.say({ do: "check" })).toMatchObject({ step: "vision", problem: null });
     expect(existsSync(join(env.folder(), "index.html"))).toBe(true);
+  });
+
+  it("asks for a sign-in only from someone who chooses GitHub", async () => {
+    env.signedIn = false;
+    const asked = { step: "repository", proposal: null, problem: null };
+    expect(await env.untilRepository()).toMatchObject(asked);
+    expect(await env.look()).toMatchObject(asked);
+    const signIn = { kind: "github", fix: { kind: "login" } };
+    expect(await env.say({ do: "propose" })).toMatchObject({ ...asked, problem: signIn });
+    expect(await env.say({ do: "check" })).toMatchObject({ ...asked, problem: signIn });
+    env.signedIn = true;
+    expect(await env.say({ do: "check" })).toMatchObject({
+      step: "repository",
+      problem: null,
+      proposal: { owner: "octo", name: "little-list", visibility: "private" },
+    });
+    // Signed in is no yes to anything yet.
+    expect(env.repositories.size).toBe(0);
   });
 
   it("creates the repository only as it was shown, and tries a failed push again", async () => {
@@ -193,6 +209,56 @@ describe("the walk", () => {
     expect(env.server.services.projects.list()).toHaveLength(0);
     expect(existsSync(join(env.folder(), "index.html"))).toBe(true);
     expect(env.repositories.has("octo/little-list")).toBe(true);
+  });
+
+  it("goes the same way without GitHub, with everything kept on this computer", async () => {
+    env.signedIn = false;
+    await env.untilRepository();
+    // Also after they had chosen GitHub, and it turned out to need a sign-in.
+    await env.say({ do: "propose" });
+    const kept = await env.say({ do: "keep_local" });
+    expect(kept).toMatchObject({ step: "switch_on", problem: null });
+    expect(kinds(kept).slice(-2)).toEqual(["kept_local", "factory_on"]);
+    const id = await env.appRuns();
+    const { github, projects } = env.server.services;
+    expect(projects.get(id)).toMatchObject({ kind: "local", autonomyMode: "software_factory" });
+
+    const filed = (await env.say({ do: "ask", text: "make it green" })).moments.at(-1);
+    const issue = { number: 1, url: localWorkUrl(id, 1) };
+    expect(filed).toMatchObject({ kind: "filed", ...issue });
+    expect(await github.listIssues(id)).toMatchObject([{ ...issue, title: "Make it green" }]);
+    const set = env.takenOn(id, issue.url);
+    expect(kinds(await env.look()).at(-1)).toBe("picked_up");
+    const css = readFileSync(join(env.folder(), "style.css"), "utf8");
+    const pr = await env.submitHere(id, issue.number, { "style.css": `${css}\n/* green */\n` });
+    const ref = { number: pr.number, url: pr.url, state: "open" as const };
+    set({ stage: "verifying", pr: ref, reviewerSessionId: "s-2" });
+    expect((await env.look()).moments.at(-1)).toMatchObject({ kind: "reviewing", url: pr.url });
+
+    // Merged by the person, which leaves its commit only in the project's own history.
+    env.app = { ...env.app, sha: env.git(env.folder(), "rev-parse", "main") };
+    await github.mergePr(githubPrId(id, pr.number), { method: "squash" });
+    const mergedAt = new Date().toISOString();
+    set({ stage: "merged", pr: { ...ref, state: "merged" }, mergedAt });
+    expect(await env.look()).toMatchObject({ step: "change" });
+    expect(kinds(env.now()).at(-1)).toBe("merged");
+    expect(readFileSync(join(env.folder(), "style.css"), "utf8")).toContain("green");
+    // The app was started from a later commit, which has it.
+    writeFileSync(join(env.folder(), "notes.md"), "Later\n");
+    env.commit(env.folder(), "Notes");
+    env.app = { ...env.app, sha: env.git(env.folder(), "rev-parse", "main") };
+    expect(await env.look()).toMatchObject({ step: "look" });
+
+    await env.say({ do: "looked" });
+    await env.say({ do: "skip_dark" });
+    await env.server.services.factory.setKillSwitch(id, true);
+    await env.look();
+    await env.say({ do: "leave_stopped" });
+    await env.say({ do: "shown_around" });
+    expect((await env.say({ do: "finish", choice: "remove" })).status).toBe("ended");
+    expect(projects.list()).toHaveLength(0);
+    expect(existsSync(join(env.folder(), "index.html"))).toBe(true);
+    expect([env.repositories.size, env.issues.length]).toEqual([0, 0]);
   });
 
   it("says what stands in the way, and can be put aside and taken up again", async () => {

@@ -1,4 +1,4 @@
-import { isFactoryMode, type Project } from "@codeden/contracts";
+import { isFactoryMode, type Project, tracksWork } from "@codeden/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { FolderX, Plus } from "lucide-react";
 import type { ReactNode } from "react";
@@ -6,6 +6,7 @@ import { EmptyState, SectionHeading } from "@/components/common/bits";
 import { Segmented } from "@/components/common/segmented";
 import { FactoryPanel, type FactoryPanelView } from "@/components/factory/factory-panel";
 import { ProjectMode } from "@/components/factory/project-mode";
+import { LocalWork } from "@/components/github/local-work";
 import { ProjectGithub } from "@/components/github/project-github";
 import { ArchivedSessionsList } from "@/components/project/lists";
 import { NextRuns } from "@/components/project/next-runs";
@@ -107,6 +108,7 @@ export function ProjectPage({
   tab,
   sessionView = "active",
   factoryView,
+  work,
 }: {
   projectId: string;
   /** Without one: the factory where the project runs one, else its sessions. */
@@ -114,6 +116,8 @@ export function ProjectPage({
   /** Active sessions, or the archived ones. */
   sessionView?: SessionView;
   factoryView?: FactoryPanelView;
+  /** The local work item or change that is open. */
+  work?: number;
 }) {
   const { data } = useSnapshot();
   if (!data) return null;
@@ -135,7 +139,11 @@ export function ProjectPage({
         <FactoryPanel project={project} view={factoryView} />
       ) : section === "github" ? (
         <Body>
-          <ProjectGithub project={project} />
+          {project.kind === "local" && tracksWork(project) ? (
+            <LocalWork project={project} openNumber={work} />
+          ) : (
+            <ProjectGithub project={project} />
+          )}
         </Body>
       ) : section === "settings" ? (
         <Body className="max-w-3xl space-y-8">

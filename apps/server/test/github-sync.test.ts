@@ -371,6 +371,9 @@ describe("github sync", () => {
 
 describe("local-only projects", () => {
   it("degrades cleanly", async () => {
+    // A plain folder: with git, issues and pull requests would be kept here (`local-work`).
+    const project = { ...env.localProject, isGitRepo: false };
+    env.store.append([{ type: "project.updated", sessionId: null, payload: { project } }]);
     await expect(env.service.listIssues("p-local")).rejects.toMatchObject({
       code: "not_a_github_project",
     });

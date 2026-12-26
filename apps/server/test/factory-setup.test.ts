@@ -27,7 +27,9 @@ describe("creating the GitHub repository", () => {
     expect(await env.done("factory_setup_status", { projectId })).toMatchObject({
       github: { connected: true, login: "octo", repository: null },
       vision: { exists: true, committed: true },
-      missing: ["repository", "mode"],
+      // Recommended, never missing: without one the factory's work stays on this computer.
+      tracker: "local",
+      missing: ["mode"],
     });
 
     const proposed = env.call(REPOSITORY, { projectId });
