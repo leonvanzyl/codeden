@@ -154,6 +154,13 @@ Open **Settings** (**Ctrl/Cmd+,**):
 
 A project can override these for its own new sessions: open the project and its **Settings** tab to choose a default agent (provider, model and effort, such as a cheaper model for a docs repository) and default permissions. A new session starts on what you pick there, else the project's defaults, else Settings; a model saved for one provider is never used on another. These are defaults for new sessions: a session that already exists keeps its own permissions, which you change in its **Permissions** picker, or for every open session at once with **Apply to open sessions** under the project's **Permissions** (see [Security](security.md#permissions)).
 
+**Clean agent sessions**, on the same tab, starts the project's sessions without your personal hooks and plugins (with the skills and MCP servers the plugins bring), which can slow agents down or get in their way. It is off by default and works with Claude Code only.
+
+- **Off in a clean session:** every hook in Claude's settings files, the repository's own `.claude/settings.json` included (Claude Code can't turn off only yours), and every plugin enabled in those files. A plugin you keep as a folder in `~/.claude/skills` still loads, without its hooks. Hooks your organization manages still run.
+- **Still in force:** your and the project's `CLAUDE.md`, permission rules, your own skills and MCP servers, and CodeDen's tools and permission checks.
+
+If a hook guards something important, such as blocking edits to a folder, use a permission rule instead or leave the switch off. A change applies to sessions started or resumed after it. A session's **What's loaded** view reads your settings files, so it still lists the hooks and plugins a clean session leaves out.
+
 ## Stopping CodeDen
 
 - **Ctrl+C** in the terminal stops the server. Agents mid-turn keep running in the runner and are picked up again by the next `codeden`.
