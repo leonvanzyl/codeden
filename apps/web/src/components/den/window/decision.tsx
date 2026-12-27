@@ -100,11 +100,7 @@ export function decisionParts(
     return {
       kind: "Plan",
       title: need.asker ?? "The orchestrator's plan",
-      body: plan ? (
-        <Markdown className="text-[15px]">{plan}</Markdown>
-      ) : (
-        <p className="text-[15px]">The agent finished planning, but its plan can't be shown.</p>
-      ),
+      body: <Markdown className="text-[15px]">{plan ?? ""}</Markdown>,
       foot: (
         <Decide
           {...deciding}

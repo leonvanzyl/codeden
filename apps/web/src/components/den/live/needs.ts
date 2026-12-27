@@ -234,15 +234,13 @@ function approvalAsk(
   const detail = allowedBy(item);
   const base = { question: title, said, freeText: false, write: null, loading: false };
   if (detail === null) {
+    // A plan that isn't known here is only in its conversation, and nobody says yes to it unread.
+    const page: DenPage =
+      isPlan && !plan ? { kind: "session", sessionId } : { kind: "request", sessionId, item, plan };
     return {
       ...base,
       detail: null,
-      ...open(isPlan ? "Read the plan" : "Read and decide", {
-        kind: "request",
-        sessionId,
-        item,
-        plan,
-      }),
+      ...open(isPlan ? "Read the plan" : "Read and decide", page),
     };
   }
   const offered = decisionsOf(item);

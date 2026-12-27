@@ -55,7 +55,7 @@ export function ApprovalDetails({ item }: { item: ItemOf<"approval_request"> }) 
           </Fact>
         )}
         {url && (
-          <Fact name="Address" isExact>
+          <Fact name="Address" isExact href={url}>
             {url}
           </Fact>
         )}
@@ -93,11 +93,14 @@ export function ApprovalDetails({ item }: { item: ItemOf<"approval_request"> }) 
 function Fact({
   name,
   isExact = false,
+  href,
   children,
 }: {
   name: string;
   /** Word for word, in the letters of code. */
   isExact?: boolean;
+  /** The person can open it; only web links get this far (the contract checks). */
+  href?: string;
   children: string;
 }) {
   return (
@@ -108,7 +111,13 @@ function Fact({
           isExact ? "font-mono text-[13px] leading-5.5 whitespace-pre-wrap wrap-anywhere" : ""
         }
       >
-        {exact(children)}
+        {href ? (
+          <a href={href} target="_blank" rel="noopener noreferrer" className="link">
+            {exact(children)}
+          </a>
+        ) : (
+          exact(children)
+        )}
       </dd>
     </>
   );
