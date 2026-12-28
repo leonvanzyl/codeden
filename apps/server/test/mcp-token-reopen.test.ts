@@ -17,8 +17,11 @@ let launcher: SessionLauncher;
 let handed: string[];
 /** The error code `session.start` fails with; null: it starts the session. */
 let refuse: string | null;
+/** `Settings.cleanSessions`. */
+let clean: Record<string, boolean>;
 
 beforeEach(() => {
+  clean = {};
   env = createGithubEnv();
   tokens = new McpTokenStore(env.db.db);
   handed = [];
@@ -48,10 +51,20 @@ beforeEach(() => {
     worktreesDir: join(env.dir, "wt"),
     orchestratorDir: join(env.dir, "orchestrator"),
     tokens,
+    cleanSessions: () => clean,
   });
 });
 
 afterEach(() => env.close());
+
+it("asks for a clean session only in projects with the switch on (#781)", () => {
+  const session = env.addSession({ status: "idle" });
+  expect(launcher.sessionOptions(session).cleanSession).toBeUndefined();
+  clean = { [env.githubProject.id]: true };
+  expect(launcher.sessionOptions(session).cleanSession).toBe(true);
+  clean = { [env.githubProject.id]: false, other: true };
+  expect(launcher.sessionOptions(session).cleanSession).toBeUndefined();
+});
 
 describe("MCP tokens when a session is reopened (#208)", () => {
   it("revokes the earlier tokens once the runner has started the session again", async () => {

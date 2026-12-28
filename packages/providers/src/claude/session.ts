@@ -5,6 +5,7 @@ import type {
   PermissionResult,
   Query,
   SDKUserMessage,
+  Settings,
 } from "@anthropic-ai/claude-agent-sdk";
 import {
   type AgentEvent,
@@ -71,6 +72,8 @@ export interface ClaudeSessionConfig {
   interruptTimeoutMs?: number;
   /** Claude's notes folders (plans, auto-memory); found from the user's settings by default. */
   notesRoots?: readonly string[];
+  /** Launch settings of a clean session (`cleanSettings`); absent for any other. */
+  cleanSettings?: Settings;
 }
 
 /** Home and Claude config folder for a session (`CLAUDE_CONFIG_DIR` moves the latter). */
@@ -413,6 +416,7 @@ export class ClaudeSession implements ProviderSession {
           abortController: abort,
           resume: this.resumeToken(),
           mcpConfigFile: this.mcpConfig.file(),
+          cleanSettings: this.config.cleanSettings,
           spawn: (options) =>
             spawnClaude(options, {
               started: (child) => {
