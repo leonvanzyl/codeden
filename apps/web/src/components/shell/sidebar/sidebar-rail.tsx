@@ -13,7 +13,7 @@ import {
 import { Fragment, type ReactNode } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCliUpdates } from "@/lib/cli-updates";
-import { showsProject } from "@/lib/project-pages";
+import { projectHome, showsProject } from "@/lib/project-pages";
 import { useSnapshot } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { SIDEBAR, useLayoutStore } from "@/stores/layout";
@@ -133,7 +133,7 @@ export function SidebarRail({ onExpand }: { onExpand?: () => void } = {}) {
                   data.sessions.filter((s) => s.projectId === p.id),
                 )}
               >
-                <Link to="/projects/$projectId" params={{ projectId: p.id }} aria-label={p.name}>
+                <Link {...projectHome(p)} aria-label={p.name}>
                   <ProjectTile project={p} className="size-6 rounded-md text-xs" />
                   {waiting && (
                     <span className="absolute top-1 right-1 size-2 rounded-full bg-status-waiting ring-2 ring-sidebar" />

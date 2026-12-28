@@ -37,6 +37,7 @@ import {
   CommandSeparator,
 } from "@/components/ui/command";
 import { useActiveProject } from "@/lib/active-project";
+import { projectHome } from "@/lib/project-pages";
 import { useSnapshot } from "@/lib/queries";
 import { canMakeAutomation, useSessionActions } from "@/lib/session-actions";
 import { formatCombo, type ShortcutId, shortcut } from "@/lib/shortcuts";
@@ -247,9 +248,7 @@ export function CommandPalette() {
                 icon={<ProjectTile project={p} />}
                 label={p.name}
                 hint="Project"
-                onSelect={run(() =>
-                  navigate({ to: "/projects/$projectId", params: { projectId: p.id } }),
-                )}
+                onSelect={run(() => navigate(projectHome(p)))}
               />
             ))}
             {data?.projects

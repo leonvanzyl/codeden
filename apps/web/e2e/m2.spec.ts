@@ -130,7 +130,7 @@ test("conflict cards resolve inline and from the inbox", async ({ page }) => {
     await expect(card).toContainText("Hold the work key");
     await card.getByRole("button", { name: /Skip/ }).click();
     await expect(page.getByText("Skipped")).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`/projects/${project}$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${project}\\?tab=sessions$`));
   });
 
   await test.step("a persisted conflict is listed in the inbox and forced with a reason", async () => {

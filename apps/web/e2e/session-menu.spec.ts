@@ -58,7 +58,7 @@ test("archive a session from its right-click menu, find it under archived, unarc
     const state = { expandedProjects: { [id]: true } };
     localStorage.setItem("codeden.layout", JSON.stringify({ state, version: 0 }));
   }, project);
-  await page.goto(`${env("CODEDEN_E2E_URL")}/projects/${project}`);
+  await page.goto(`${env("CODEDEN_E2E_URL")}/projects/${project}?tab=sessions`);
 
   const sidebar = page.locator("aside").first();
   const group = sidebar.locator(`[data-project-id="${project}"]`);

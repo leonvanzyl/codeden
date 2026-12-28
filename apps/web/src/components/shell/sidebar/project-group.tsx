@@ -5,6 +5,7 @@ import { ChevronRight, GripVertical, Plus } from "lucide-react";
 import { type CSSProperties, useState } from "react";
 import { StatusDot } from "@/components/common/status-dot";
 import { statusTone } from "@/lib/format";
+import { projectHome } from "@/lib/project-pages";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
 import { ArchiveProjectDialog } from "./archive-project-dialog";
@@ -139,8 +140,7 @@ export function ProjectGroup({
             />
           </button>
           <Link
-            to="/projects/$projectId"
-            params={params}
+            {...projectHome(project)}
             draggable={false}
             onClick={() => toggle(project.id, true)}
             title={project.name}

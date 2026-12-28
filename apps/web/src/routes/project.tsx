@@ -1,5 +1,5 @@
 import { isFactoryMode, type Project, tracksWork } from "@codeden/contracts";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { FolderX, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import { EmptyState, SectionHeading } from "@/components/common/bits";
@@ -42,7 +42,6 @@ function Sessions({ project, view }: { project: Project; view: SessionView }) {
   const counts = sessionCounts(data, project.id);
   const active = activeSessions(data.sessions, project.id);
   const queued = work.filter((w) => w.status === "queued" && !w.sessionId);
-  const tab = isFactoryMode(project.autonomyMode) ? { tab: "sessions" as const } : {};
   return (
     <Body>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,1fr)_17rem]">
@@ -60,7 +59,7 @@ function Sessions({ project, view }: { project: Project; view: SessionView }) {
                 void navigate({
                   to: "/projects/$projectId",
                   params,
-                  search: { ...tab, ...(next === "archived" ? { archived: true } : {}) },
+                  search: { tab: "sessions", ...(next === "archived" ? { archived: true } : {}) },
                   replace: true,
                 })
               }
@@ -111,7 +110,7 @@ export function ProjectPage({
   work,
 }: {
   projectId: string;
-  /** Without one: the factory where the project runs one, else its sessions. */
+  /** Without one: the factory where the project runs one, else its project manager. */
   tab?: ProjectTab;
   /** Active sessions, or the archived ones. */
   sessionView?: SessionView;
@@ -130,8 +129,11 @@ export function ProjectPage({
     );
   }
   const factory = isFactoryMode(project.autonomyMode);
-  const home = factory && sessionView === "active" ? "factory" : "sessions";
-  const section = !tab || (tab === "factory" && !factory) ? home : tab;
+  const named = tab === "factory" && !factory ? undefined : tab;
+  const section =
+    named ?? (sessionView === "archived" ? "sessions" : factory ? "factory" : undefined);
+  // The project manager has a page of its own; replacing keeps Back from landing here again.
+  if (!section) return <Navigate to="/projects/$projectId/pm" params={{ projectId }} replace />;
   return (
     <>
       <ProjectHeader project={project} section={section} />

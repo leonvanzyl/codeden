@@ -115,7 +115,7 @@ test("skip the next scheduled run from Now / Next, and see PM skips live", async
     await api(page, "POST", `/automations/${item.automation.id}/enable`, {});
   }
 
-  await page.goto(`${env("CODEDEN_E2E_URL")}/projects/${project}`);
+  await page.goto(`${env("CODEDEN_E2E_URL")}/projects/${project}?tab=sessions`);
   const next = page.getByTestId("next-runs");
 
   await test.step("the upcoming runs come from the scheduler", async () => {

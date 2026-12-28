@@ -125,13 +125,15 @@ export function ComposerBox({
   // Toasts are lifted clear of the box (its Send, Stop and pickers) wherever they would cover it.
   useComposerBounds(box);
 
+  const mountToken = useRef(focusToken);
   useEffect(() => {
-    if (focusToken > 0) {
-      ref.current?.focus();
-      const end = ref.current?.value.length ?? 0;
-      ref.current?.setSelectionRange(end, end);
-    }
-  }, [focusToken, ref]);
+    if (focusToken === 0) return;
+    // On touch, a request from before this box opened would only pop up the keyboard.
+    if (coarse && focusToken === mountToken.current) return;
+    ref.current?.focus();
+    const end = ref.current?.value.length ?? 0;
+    ref.current?.setSelectionRange(end, end);
+  }, [focusToken, ref, coarse]);
 
   const attach = async (files: File[]) => {
     if (files.length === 0) return;
