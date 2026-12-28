@@ -17,7 +17,9 @@ import type { WordPaths } from "./shell";
  */
 export function asPath(arg: string): string | undefined {
   const value = arg.replace(/^-+[a-z-]*=/i, "").replace(/^-[a-z][a-z-]*:(?=.)/i, "");
-  if (!value || /[\n\r{}()<>|;=`]/.test(value.replace(/\$\{(?:env:)?\w+\}/gi, ""))) {
+  // A wildcard's POSIX set (`[[=o=]]`, `[[:alpha:]]`) is part of a path, not punctuation.
+  const plain = value.replace(/\$\{(?:env:)?\w+\}|\[([:=.])[^\]]*?\1\]/gi, "");
+  if (!value || /[\n\r{}()<>|;=`]/.test(plain)) {
     return undefined;
   }
   return value;

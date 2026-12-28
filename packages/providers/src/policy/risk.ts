@@ -3,6 +3,7 @@ import { agentPermissionsCommand } from "./agent-permissions";
 import { asksAtEveryLevel, mostSevere, type RiskAssessment, risky, SAFE } from "./assessment";
 import { listOnlyReads, locationsThrough, ranLists, withFunctions } from "./blocks";
 import { codedenCommand, pathsOf } from "./codeden-command";
+import { besideWorktree } from "./codeden-home";
 import { binName, DISCARD, unwrap } from "./command-words";
 import { copyWrites } from "./copies";
 import { redefinesFolderCommands } from "./current-folder";
@@ -12,7 +13,7 @@ import { dumpsEnvironment } from "./env-dumps";
 import { type ListOutput, namesOnly } from "./env-names";
 import { feedOf, firstInList, TOO_MANY_LOCATIONS, withKept } from "./first-in-list";
 import { classifyGit } from "./git";
-import { inlineCodePaths, inlineCodeWrites } from "./inline-code";
+import { inlineCodeFiles, inlineCodePaths, inlineCodeWrites } from "./inline-code";
 import { inlineScripts } from "./inline-scripts";
 import { classifyInstall } from "./installs";
 import { itemWrites } from "./item-writes";
@@ -303,13 +304,18 @@ function classifyActions(
   if (dotnet.unknown) found.push(unresolvedRisk(`Writes ${UNRESOLVED}`));
   for (const item of dotnet.reads) found.push(classifyRead(item, ctx));
   // A one-liner's code (`./inline-code`): the rooted paths it names, when it writes or deletes, and
-  // every path it names, read as `cat` would read it.
+  // every path it names, read as `cat` would read it. A `../x` beside the worktree that it only
+  // rewrites as text (`s.replace("'../a'", "'../b'")`) is read like any file outside it.
   for (const text of code.code) {
     for (const target of inlineCodeWrites(text)) {
       const write = classifyWrite(target, here);
       if (write.risky && write.action !== "file_change") found.push(write);
     }
-    for (const item of inlineCodePaths(text)) found.push(classifyRead(item, here));
+    const files = new Set(inlineCodeFiles(text, bin));
+    for (const item of inlineCodePaths(text, bin)) {
+      const beside = !files.has(item) && besideWorktree(item, here);
+      found.push(classifyRead(item, beside ? { ...here, codedenHome: undefined } : here));
+    }
   }
 
   // A file PowerShell's variable syntax reads (`${C:\Users\me\.ssh\id_rsa}`), whatever the command.

@@ -241,6 +241,27 @@ export function touchesCodedenHome(target: string, ctx: PathContext): boolean {
   return wildcardReaches(glob, homeGlob, isWin(ctx), literalPrefix(abs, ctx)) !== false;
 }
 
+/** A plain path up from the current folder: `../x`, `../x/y.ts`; no wildcard, variable or `~`. */
+const PLAIN_UP = /^\.\.(?:[\\/][\w.@+-]+)+[\\/]?$/;
+
+/**
+ * True when `target`, a string literal in an inline script's code (`./inline-code`), is a plain
+ * `../x` that stays below the session's project folder: its worktree is `<home>/wt/<project>/<id>`
+ * and `target` resolves inside `<home>/wt/<project>`, not to it. Such a literal is more often an
+ * import path the script edits as text (`'../device-store'`) than a file, and it lies in CodeDen's
+ * home only because worktrees do, so a read of it is judged like one outside the worktree. One
+ * that leaves the project folder (`../../x`, another project, CodeDen's own files) is not.
+ */
+export function besideWorktree(target: string, ctx: PathContext): boolean {
+  const home = ctx.codedenHome;
+  if (!home || !PLAIN_UP.test(target)) return false;
+  const p = pathApi(ctx);
+  const project = p.dirname(p.resolve(ctx.cwd));
+  if (!samePath(p.dirname(project), p.join(home, "wt"), ctx)) return false;
+  const abs = resolveAgainst(target, ctx);
+  return isInside(abs, project, ctx) && !samePath(abs, project, ctx);
+}
+
 /**
  * What every level guards that a change to `target`, outside the worktree, reaches (#695):
  * CodeDen's home, when `target` is it or holds it (`codeden`); an agent CLI's login, its folder,

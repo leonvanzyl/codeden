@@ -259,9 +259,10 @@ describe("wildcardMatchesNumbered", () => {
     expect(wildcardMatchesNumbered(pattern, prefix, false)).toBe(expected);
   });
 
-  it("matches in any case when asked, and says when a pattern is malformed", () => {
+  it("matches in any case when asked, and a range written backwards as any character", () => {
     expect(wildcardMatchesNumbered("/H/.CODEDEN/*", prefix, true)).toBe(true);
     expect(wildcardMatchesNumbered("/H/.CODEDEN/*", prefix, false)).toBe(false);
-    expect(wildcardMatchesNumbered("/h/.codeden/[z-a]*", prefix, false)).toBeUndefined();
+    expect(wildcardMatchesNumbered("/h/.codeden/[z-a]*", prefix, false)).toBe(true);
+    expect(wildcardMatchesNumbered("/h/.codeden/[z-a].log", prefix, false)).toBe(false);
   });
 });
