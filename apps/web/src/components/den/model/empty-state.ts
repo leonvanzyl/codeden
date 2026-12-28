@@ -22,6 +22,7 @@ export function emptyState(): DenState {
     stopped: false,
     draining: false,
     speaking: false,
+    doing: null,
     earlier: false,
     offline: false,
   };

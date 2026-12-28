@@ -59,10 +59,7 @@ export class Conversation {
       engine.on("said", ({ message }) => this.hearEnd(message)),
       engine.on("answered", ({ message }) => this.settleAsk(message)),
       engine.on("earlier", ({ messages }) => this.putBefore(messages)),
-      engine.subscribe(() => {
-        this.refreshAsks();
-        this.showThinking();
-      }),
+      engine.subscribe(() => this.refreshAsks()),
     );
     this.scroll = new Scroll(this.log, {
       isStill: () => options.host.reduced,
@@ -154,7 +151,6 @@ export class Conversation {
     }
     const turn = this.openQuestions()[0] ?? this.turns.at(-1);
     if (turn) this.show(turn, false);
-    this.showThinking();
   }
 
   private hear(message: DenMessage): void {
@@ -185,7 +181,6 @@ export class Conversation {
   private hearMore(message: DenMessage): void {
     const turn = this.turnOf.get(message.id);
     if (!turn?.speech) return;
-    turn.setThinking(false);
     turn.speech.update(message);
     this.wakeUp();
   }
@@ -193,7 +188,6 @@ export class Conversation {
   private hearEnd(message: DenMessage): void {
     const turn = this.turnOf.get(message.id);
     if (!turn?.speech) return;
-    turn.setThinking(false);
     turn.speech.update(message);
     turn.element.removeAttribute("aria-busy");
     if (message.need && message.answered === null) this.addAsk(turn, message.need);
@@ -239,7 +233,6 @@ export class Conversation {
         },
       });
       turn.addSpeech(speech);
-      if (message.text) turn.setThinking(false);
       speech.update(message, still && !message.streaming);
       if (message.streaming) turn.element.setAttribute("aria-busy", "true");
       const open = message.need && message.answered === null ? message.need : null;
@@ -322,16 +315,6 @@ export class Conversation {
       this.turnOf.delete(id);
       this.yourLines.delete(id);
     }
-  }
-
-  private showThinking(): void {
-    const last = this.turns.at(-1);
-    if (!last) return;
-    const { state } = this.options.host.engine;
-    const silent = !state.messages.at(-1)?.text || state.messages.at(-1)?.from === "you";
-    const waits = state.speaking && silent && (last.speech === null || !last.speech.done);
-    last.setThinking(waits);
-    if (last === this.shown && last.settleHeight(true) !== 0) this.hang();
   }
 
   // ---- which exchange is at the still point --------------------------------------------------

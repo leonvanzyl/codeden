@@ -4,6 +4,7 @@ import { linkedNodes } from "../../model/links";
 import { troubleText } from "../../model/trouble";
 import { describeWork } from "../../model/work-words";
 import { AnswerSet } from "../../talk/answer-set";
+import { DoingCue } from "../../talk/doing-cue";
 import { isInSight } from "../../talk/in-sight";
 import { scrollable } from "../../talk/keys";
 import { KillSwitch, meaningOf } from "../../talk/kill-switch";
@@ -17,7 +18,8 @@ const NAMES = { ask: "Stop the factory", now: "Stop now", start: "Start the fact
  * The Den without a world: the conversation, the work as sentences, and the controls. The last
  * resort when a world can't run, so it depends on nothing but the engine.
  */
-export const mount: MountWorld = ({ root, engine, controls, openLink }) => {
+export const mount: MountWorld = (host) => {
+  const { root, engine, controls, openLink } = host;
   const make = <K extends keyof HTMLElementTagNameMap>(tag: K, props: object = {}) =>
     Object.assign(document.createElement(tag), props);
 
@@ -36,7 +38,8 @@ export const mount: MountWorld = ({ root, engine, controls, openLink }) => {
   nav.append(stop, carryOn, controls);
   for (const button of [stop, carryOn]) button.dataset.control = "";
   const notice = make("p", { className: "notice", role: "alert" });
-  root.append(log, offline, work, notice, form, nav);
+  const doing = new DoingCue(engine, { isStill: () => host.reduced });
+  root.append(log, doing.element, offline, work, notice, form, nav);
 
   /** The words of a message, and between them its documents as they were written. */
   const wordsOf = (message: DenMessage): Node[] => {
@@ -180,6 +183,7 @@ export const mount: MountWorld = ({ root, engine, controls, openLink }) => {
       off();
       sizes.disconnect();
       talk.destroy();
+      doing.destroy();
       for (const { forget } of lines.values()) forget();
       root.replaceChildren();
     },

@@ -125,6 +125,8 @@ export class Pace {
     if (since === null || this.isOver) return 0;
     const took = Math.max(0, now - since);
     if (took > PAUSE_MS || now < this.ignoreUntil) return 0;
+    // A window that is covered gets a picture a second, and only one in use surely isn't.
+    if (took > SLOW_MS && !document.hasFocus()) return 0;
     this.usual += (took - this.usual) * 0.25;
     if (this.usual >= IN_THE_WAY_MS) this.mark();
     if (took <= SLOW_MS) {

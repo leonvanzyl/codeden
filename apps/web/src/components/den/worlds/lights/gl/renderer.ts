@@ -16,13 +16,14 @@ import {
 import type { View } from "../scene/layout";
 import type { Vec3 } from "../scene/math";
 import { HALL } from "../scene/plan";
+import { DrawCost } from "./draw-cost";
 import { Glows } from "./glows";
 import { GrainStream } from "./grain-stream";
 import { LampPool } from "./lamp-pool";
 import { noiseTexture } from "./noise";
 import { Passes } from "./passes";
 import { always, fullscreenTriangle, mirrored, program, type Uniforms, upright } from "./program";
-import { firstQuality, QUALITIES } from "./quality";
+import { firstQuality, QUALITIES, type Quality } from "./quality";
 import { GROWTH_FRAGMENT, GROWTH_VERTEX } from "./shaders/growth";
 import {
   PIECE_FRAGMENT,
@@ -92,9 +93,11 @@ export class Renderer {
     uHazeSteps: { value: 9 },
   };
   quality: number;
+  readonly cost: DrawCost;
   frames = 0;
   width = 1;
   height = 1;
+  private pixelRatio = 1;
   private readonly gl: WebGLRenderer;
   private readonly uniforms: Uniforms;
   private readonly materials: Record<SolidKind, Pair>;
@@ -121,6 +124,7 @@ export class Renderer {
     this.gl.debug.checkShaderErrors = import.meta.env.DEV;
     this.gl.setPixelRatio(1);
     this.quality = firstQuality(this.gl.getContext());
+    this.cost = new DrawCost(this.gl.getContext() as WebGL2RenderingContext);
     this.lamps = new LampPool(this.gl, this.shared);
     const noise = noiseTexture(this.gl.capabilities.getMaxAnisotropy());
     this.owned.push(noise, this.triangle);
@@ -202,13 +206,13 @@ export class Renderer {
   }
 
   resize(width: number, height: number, pixelRatio: number): void {
-    const { pixels, hazeSteps, shadowTaps } = QUALITIES[this.quality] ?? QUALITIES[0];
+    const { hazeSteps, shadowTaps } = this.qualityOf(this.quality);
     this.width = width;
     this.height = height;
     this.shared.uHazeSteps.value = hazeSteps;
     this.shared.uShadowTaps.value = shadowTaps;
-    // The hall is drawn a little finer than the screen when it can be; the words always are.
-    const scale = Math.min(Math.max(pixelRatio, 1.25), Math.sqrt(pixels / (width * height)));
+    this.pixelRatio = pixelRatio;
+    const scale = Math.sqrt(this.pixelsAt(this.quality) / (width * height));
     const even = (n: number) => Math.max(2, Math.round((n * scale) / 2) * 2);
     this.targets?.dispose();
     this.targets = new Targets(even(width), even(height));
@@ -216,6 +220,16 @@ export class Renderer {
     this.shared.uSize.value.set(this.targets.width, this.targets.height);
     this.solidsMoved = true;
     this.project();
+  }
+
+  private qualityOf(quality: number): Quality {
+    return QUALITIES[quality] ?? QUALITIES[0];
+  }
+
+  /** The hall is drawn a little finer than the screen when it can be; the words always are. */
+  pixelsAt(quality: number): number {
+    const most = this.width * this.height * Math.max(this.pixelRatio, 1.25) ** 2;
+    return Math.min(most, this.qualityOf(quality).pixels);
   }
 
   /** The camera looks straight down the hall; the vanishing point is moved instead, so uprights stay upright. */
@@ -270,6 +284,7 @@ export class Renderer {
     const { gl, passes, targets, camera } = this;
     if (!targets) return;
     this.frames++;
+    this.cost.begin();
     this.lamps.prepare();
     if (this.solidsMoved) this.drawSolids(targets);
 
@@ -300,6 +315,7 @@ export class Renderer {
     const uBloom = this.bloom(targets);
     passes.film.draw(gl, passes.camera, null, { uPicture: joined.texture, uBloom });
     this.drawOver(this.overPicture);
+    this.cost.end();
   }
 
   private drawSolids(targets: Targets): void {

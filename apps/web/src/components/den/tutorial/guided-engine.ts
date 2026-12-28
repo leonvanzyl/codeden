@@ -2,7 +2,14 @@ import type { Tutorial, TutorialAnswerRequest } from "@codeden/contracts";
 import type { LiveEngine } from "../live/engine";
 import { reasonFor } from "../live/reach";
 import { createEmitter } from "../model/emitter";
-import type { Addressee, DenEngine, DenMessage, DenNeed, DenState } from "../model/engine";
+import type {
+  Addressee,
+  DenDoing,
+  DenEngine,
+  DenMessage,
+  DenNeed,
+  DenState,
+} from "../model/engine";
 import { asksToResume, asksToStop, sameWords } from "../model/phrases";
 import { ASKED_AGAIN, isAnswer, questionToRepeat } from "../model/typed";
 import type { Pointed } from "../pointing";
@@ -25,6 +32,15 @@ const AWAY_MS = 2 * 60_000;
 
 /** The line a question becomes once it is answered (`OpenQuestion.id`). */
 const lineOf = (questionId: string) => questionId.split("~")[0] ?? questionId;
+
+/** While the guide is about to say more, or an answer to it is on its way. */
+const GUIDE_THINKS: DenDoing = {
+  who: "chat",
+  act: "think",
+  label: "One moment",
+  detail: null,
+  since: null,
+};
 
 /** Why an answer that was given on top of another isn't sent. */
 const ONE_AT_A_TIME = "Your last answer is still on its way.";
@@ -65,6 +81,7 @@ export class GuidedEngine implements DenEngine {
       get: (state, field: keyof DenState) => {
         if (field === "messages") return talk.messages;
         if (field === "speaking") return state.speaking || isBusy();
+        if (field === "doing") return state.doing ?? (isBusy() ? GUIDE_THINKS : null);
         return state[field];
       },
     });

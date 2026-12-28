@@ -1,4 +1,5 @@
 import type { DenEventName, DenEvents, DenWork, MountWorld } from "../../model/engine";
+import { DoingCue } from "../../talk/doing-cue";
 import { scrollable } from "../../talk/keys";
 import { Answers } from "./answers";
 import { Composer } from "./composer";
@@ -118,15 +119,17 @@ export const mount: MountWorld = (host) => {
     onFailed: fail,
     leave: () => composer.focus(),
   });
+  const doing = new DoingCue(engine, { isStill: () => host.reduced, resized: () => wordsMoved() });
   const column = make("div", "talk");
   column.append(
     conversation.log,
     answers.element,
+    doing.element,
     composer.notice,
     composer.element,
     controls.element,
   );
-  const words = { root, column, conversation, answers, composer, controls };
+  const words = { root, column, conversation, answers, doing, composer, controls };
   root.append(column);
 
   // ---- the strings ---------------------------------------------------------------------------
@@ -309,6 +312,7 @@ export const mount: MountWorld = (host) => {
       ready = false;
       for (const stop of listening) stop();
       composer.destroy();
+      doing.destroy();
       window.visualViewport?.removeEventListener("resize", resize);
       observer.disconnect();
       clearTimeout(opened);

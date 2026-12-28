@@ -122,6 +122,22 @@ export interface DenMessage {
   guide?: boolean;
 }
 
+/** What somebody does, as far as a small picture can show it. */
+export type DoingAct = ActivityKind | "write" | "ask" | "make" | "crew";
+
+/** What is being done while the person waits, shown for as long as it goes on. */
+export interface DenDoing {
+  /** Whoever the person talks to, in their turn; or, while they rest, the agents at work. */
+  who: "chat" | "agents";
+  act: DoingAct;
+  /** In a few plain words: "Reading README.md". */
+  label: string;
+  /** What more is known, where there is room: "Editing board.ts". */
+  detail: string | null;
+  /** On the engine's clock; null when nobody knows. */
+  since: number | null;
+}
+
 export interface DenToday {
   merged: number;
   working: number;
@@ -147,6 +163,8 @@ export interface DenState {
   draining: boolean;
   /** The orchestrator is thinking or writing. */
   speaking: boolean;
+  /** What is being done right now; null once it is the person's turn. */
+  doing: DenDoing | null;
   /** Whether the conversation has more before its first message here (`loadEarlier`). */
   earlier: boolean;
   /** Whether what is shown may be out of date (no connection to the server). */

@@ -1,5 +1,6 @@
 import type { DenNeed, DenOption, MountWorld } from "../../model/engine";
 import { troubleText } from "../../model/trouble";
+import { DoingCue } from "../../talk/doing-cue";
 import { readOn, scrollable } from "../../talk/keys";
 import { KillSwitch } from "../../talk/kill-switch";
 import { isAnotherWorld } from "../../talk/message-field";
@@ -21,7 +22,12 @@ import "./reading.css";
  */
 export const mount: MountWorld = (host) => {
   const { root, engine } = host;
-  const parts = buildParts(host.controls);
+  const doing = new DoingCue(engine, {
+    isStill: () => host.reduced,
+    // What the agents do is what the page itself says, unless something else has the page.
+    isDue: ({ who }) => who === "chat" || parts?.root.dataset.page !== "sentence",
+  });
+  const parts = buildParts(host.controls, doing.element);
   root.append(parts.root);
   const over = new AbortController();
   const { signal } = over;
@@ -80,6 +86,7 @@ export const mount: MountWorld = (host) => {
       },
       show: (page) => {
         voice.look();
+        doing.look();
         const { answering } = voice;
         const label = answering ? `Answer: ${answering.question}` : "Talk to the orchestrator";
         if (parts.field.ariaLabel !== label) parts.field.ariaLabel = label;
@@ -355,6 +362,7 @@ export const mount: MountWorld = (host) => {
       director.destroy();
       stage.destroy();
       reader.destroy();
+      doing.destroy();
       forgetMeasures();
       parts.root.remove();
     },

@@ -86,8 +86,8 @@ export class Hall implements HallContext {
       this.renderer,
       this.pace,
       () => this.draw(),
-      () => {
-        this.renderer.quality++;
+      (quality) => {
+        this.renderer.quality = quality;
         this.fit();
       },
       host.giveUp,
@@ -222,7 +222,9 @@ export class Hall implements HallContext {
   }
 
   setTheme(): void {
-    this.renderer.shared.uDay.value = this.host.theme === "light" ? 1 : 0;
+    const isDay = this.host.theme === "light";
+    this.renderer.shared.uDay.value = isDay ? 1 : 0;
+    this.power.setTheme(isDay);
     this.loop.wake();
   }
 

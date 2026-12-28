@@ -36,7 +36,11 @@ export interface Page {
 const ARROW =
   '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 16V4.5M5 9.2 10 4.3l5 4.9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-export function buildPage(root: HTMLElement, cog: HTMLElement | undefined): Page {
+export function buildPage(
+  root: HTMLElement,
+  cog: HTMLElement | undefined,
+  doing: HTMLElement,
+): Page {
   const canvas = make("canvas", "plate");
   const label = make("div", "label");
   const clock = make("time", "clock");
@@ -78,7 +82,7 @@ export function buildPage(root: HTMLElement, cog: HTMLElement | undefined): Page
   controls.append(stop);
   if (cog) controls.append(cog);
 
-  root.append(canvas, clock, label, opening, walk, log, lift, notice, form, controls);
+  root.append(canvas, clock, label, opening, walk, log, lift, doing, notice, form, controls);
   return {
     canvas,
     label,

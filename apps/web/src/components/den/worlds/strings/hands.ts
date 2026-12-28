@@ -1,5 +1,6 @@
 import type { DenEngine, DenWork } from "../../model/engine";
 import { describeWork } from "../../model/work-words";
+import { PhaseTrack } from "../../talk/phase-track";
 import { make } from "./dom";
 import type { Instrument } from "./instrument";
 import { clamp } from "./math";
@@ -32,6 +33,7 @@ export class Hands {
   readonly label = make("div", "label");
   readonly beads = make("div", "beads", { role: "group", "aria-label": "Work on the strings" });
   private readonly title = make("p", "title");
+  private readonly track = new PhaseTrack();
   private readonly detail = make("p", "detail");
   private readonly marks = new Map<string, HTMLButtonElement>();
   private caught: { strand: Strand; side: number } | null = null;
@@ -46,7 +48,7 @@ export class Hands {
 
   constructor(private readonly given: HandsOptions) {
     this.label.hidden = true;
-    this.label.append(this.title, this.detail);
+    this.label.append(this.title, this.track.element, this.detail);
     const { root } = given;
     root.addEventListener("pointermove", this.onMove, { passive: true });
     root.addEventListener("pointerleave", this.onLeave);
@@ -72,6 +74,7 @@ export class Hands {
     clearTimeout(this.forgetting);
     this.told = { work, x, y };
     this.title.textContent = work.title;
+    this.track.show(work);
     this.detail.textContent = detailOf(work);
     this.label.hidden = false;
     const { left, top } = this.beside(x, y);
@@ -273,7 +276,9 @@ export class Hands {
     const marks = [...this.marks.values()];
     if (!marks.some((mark) => mark.tabIndex === 0) && marks[0]) marks[0].tabIndex = 0;
     this.beads.hidden = marks.length === 0;
-    if (this.told) this.detail.textContent = detailOf(this.told.work);
+    if (!this.told) return;
+    this.track.show(this.told.work);
+    this.detail.textContent = detailOf(this.told.work);
   }
   private addMark(id: string): HTMLButtonElement {
     const mark = make("button", "bead", { type: "button", tabindex: "-1" });

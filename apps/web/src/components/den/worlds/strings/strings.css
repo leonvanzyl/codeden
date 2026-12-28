@@ -162,6 +162,16 @@
     animation: den-strings-appear 0.42s both;
   }
 
+  .den-doing {
+    --doing-ink: var(--ink);
+    --doing-soft: var(--ink-soft);
+    --doing-lamp: var(--amber);
+    font-size: 0.66em;
+  }
+  .den-doing[data-on] {
+    margin-top: 14px;
+  }
+
   /* What a string says about its work, along it or beside it. */
   .tag {
     position: absolute;

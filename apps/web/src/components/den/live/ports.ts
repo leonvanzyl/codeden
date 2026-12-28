@@ -1,6 +1,7 @@
 import type { DenSnapshot, InboxItem } from "@codeden/contracts";
 import type { TranscriptState } from "@/lib/transcript/reducer";
 import type { AskSources } from "./asks";
+import type { AtWork } from "./doing";
 import type { DenPage, LiveNeed, SettlingCall } from "./needs";
 import type { ResumeResult, StopResult } from "./sayings";
 
@@ -39,6 +40,8 @@ export interface LiveData extends Omit<AskSources, "snapshot"> {
   newSince: number | null;
   /** Undefined until the orchestrator has a conversation. */
   transcript: TranscriptState | undefined;
+  /** The sessions in a turn right now, of every project, without the orchestrator's. */
+  atWork: readonly AtWork[];
   /** What waits for the person and isn't asked in the conversation (`elsewhere.ts`). */
   elsewhere: readonly InboxItem[];
   /** An agent didn't stop, however CodeDen tried: an open inbox item says so. */

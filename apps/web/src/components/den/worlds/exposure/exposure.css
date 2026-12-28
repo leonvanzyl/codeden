@@ -150,7 +150,7 @@
       -webkit-box-orient: vertical;
       -webkit-line-clamp: 3;
     }
-    span {
+    .about {
       display: block;
       margin-top: 4px;
       font-size: 13.5px;
@@ -169,7 +169,7 @@
       font-size: 25px;
       letter-spacing: -0.018em;
     }
-    &.born span {
+    &.born .about {
       font-size: 15px;
     }
     &.shipped,
@@ -183,8 +183,8 @@
       letter-spacing: -0.028em;
       line-height: 1.12;
     }
-    &.shipped span,
-    &.day span {
+    &.shipped .about,
+    &.day .about {
       margin-top: 10px;
       font-size: 17px;
     }
@@ -251,7 +251,6 @@
     .options {
       transform: none;
     }
-    .thinking,
     .you.spent {
       animation: none;
     }

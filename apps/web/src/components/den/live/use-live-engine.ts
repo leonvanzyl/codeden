@@ -13,6 +13,7 @@ import type { useDen } from "@/lib/den";
 import { useEarlierTurns, useSnapshot, useTranscript } from "@/lib/queries";
 import { useConnectionStore } from "@/stores/connection";
 import { actOf } from "./activity";
+import type { AtWork } from "./doing";
 import { waitsElsewhere } from "./elsewhere";
 import { LiveEngine } from "./engine";
 import { resumeFactories, stopFactories } from "./kill-switch";
@@ -63,9 +64,6 @@ function managersOf(app: Snapshot | undefined): Map<string, string> {
   return out;
 }
 
-const workingSessions = (den: DenSnapshot | undefined) =>
-  den?.items.flatMap((i) => (i.working && i.activeSessionId ? [i.activeSessionId] : [])) ?? [];
-
 /** Whether the connection to the server is gone: from when it closes until it is open again. */
 function useCutOff(): boolean {
   const socket = useConnectionStore((s) => s.socket);
@@ -74,6 +72,31 @@ function useCutOff(): boolean {
     if (socket !== "connecting") setCutOff(socket === "closed");
   }, [socket]);
   return cutOff;
+}
+
+/** Every session that works right now, except the orchestrator's: its turn is in its chat. */
+function atWorkIn(app: Snapshot | undefined): AtWork[] {
+  const projects = new Map(app?.projects.map((p) => [p.id, p]));
+  return (app?.sessions ?? []).flatMap((s): AtWork[] => {
+    const project = projects.get(s.projectId ?? "");
+    const isWorking = s.status === "running" || s.status === "starting";
+    if (!project || !isWorking || s.archivedAt || s.role === "orchestrator") return [];
+    const { id, name } = project;
+    return [
+      {
+        sessionId: s.id,
+        isManager: s.role === "pm",
+        title: s.title,
+        project: { id, name, createdAt: Date.parse(project.createdAt) },
+      },
+    ];
+  });
+}
+
+/** The same list for as long as it says the same: the app's snapshot changes all the time. */
+function useAtWork(app: Snapshot | undefined): AtWork[] {
+  const key = JSON.stringify(atWorkIn(app));
+  return useMemo(() => JSON.parse(key) as AtWork[], [key]);
 }
 
 /** The same list for as long as it holds the same items: the app's snapshot changes all the time. */
@@ -147,6 +170,7 @@ export function useLiveEngine({
   const requests = useOpenRequests(askers);
   const specs = useOpenSpecs(snapshot);
   const elsewhere = useElsewhere(app, snapshot);
+  const atWork = useAtWork(app);
   const isStuck =
     app?.projects.some((p) => app.inbox.some((i) => i.id === stillRunningInboxId(p.id))) ?? false;
 
@@ -186,7 +210,7 @@ export function useLiveEngine({
   useEffect(() => {
     if (!ready || !snapshot || engine.destroyed) return;
     const chatOf = { orchestratorId, transcript };
-    const said = { elsewhere, isStuck, offline };
+    const said = { atWork, elsewhere, isStuck, offline };
     engine.update({ snapshot, scope, newSince, requests, specs, managers, ...said, ...chatOf });
     setShown(engine);
   }, [
@@ -198,6 +222,7 @@ export function useLiveEngine({
     requests,
     specs,
     managers,
+    atWork,
     elsewhere,
     isStuck,
     offline,
@@ -205,20 +230,19 @@ export function useLiveEngine({
     transcript,
   ]);
 
-  const activity = useAgentActivity(useMemo(() => workingSessions(snapshot), [snapshot]));
+  const activity = useAgentActivity(useMemo(() => atWork.map((a) => a.sessionId), [atWork]));
   useEffect(() => {
     const told = new Map<string, string>();
     const off = activity.subscribe(() => {
-      for (const work of engine.state.works) {
-        const sessionId = work.raw.activeSessionId;
+      for (const { sessionId } of atWork) {
         const latestAct = activity.get(sessionId).history[0];
-        if (!sessionId || !latestAct || told.get(sessionId) === latestAct.itemId) continue;
+        if (!latestAct || told.get(sessionId) === latestAct.itemId) continue;
         told.set(sessionId, latestAct.itemId);
         engine.activity(sessionId, actOf(latestAct));
       }
     });
     return () => void off();
-  }, [activity, engine]);
+  }, [activity, atWork, engine]);
 
   return {
     engine,

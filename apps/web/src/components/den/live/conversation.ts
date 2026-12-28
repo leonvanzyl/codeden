@@ -70,6 +70,11 @@ export class Conversation {
     return this.sent.length > 0;
   }
 
+  /** Since when that is on its way; null when nothing is. */
+  get sentAt(): number | null {
+    return this.sent[0]?.at ?? null;
+  }
+
   /** The message a transcript item is shown as. */
   shownFor(itemId: string): DenMessage | undefined {
     return this.byItem.get(itemId);

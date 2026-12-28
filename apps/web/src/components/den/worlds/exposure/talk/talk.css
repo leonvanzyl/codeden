@@ -172,19 +172,6 @@
     }
   }
 
-  .thinking {
-    min-height: 56px;
-    color: var(--plate-ink-soft);
-    font-size: calc(17px * var(--plate-scale));
-    /* A quick reply never shows it. */
-    animation:
-      exposure-appear 0.5s 0.9s backwards,
-      exposure-thinking 2.4s 1.4s ease-in-out infinite;
-  }
-  /* Nobody can see the page: nothing in it moves by itself. */
-  &.unseen .thinking {
-    animation-play-state: paused;
-  }
   .note {
     max-width: calc(380px * var(--plate-scale));
     color: var(--plate-ink-soft);
@@ -227,15 +214,5 @@
   }
   100% {
     opacity: 1;
-  }
-}
-@keyframes exposure-appear {
-  from {
-    opacity: 0;
-  }
-}
-@keyframes exposure-thinking {
-  50% {
-    opacity: 0.45;
   }
 }

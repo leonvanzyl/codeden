@@ -20,8 +20,10 @@ import {
   stopChoice,
 } from "../model/phrases";
 import { ASKED_AGAIN, SETTLED } from "../model/typed";
+import type { ActWords } from "./act-words";
 import { asksOf } from "./asks";
 import { Conversation } from "./conversation";
+import { Doing } from "./doing";
 import { drainedOut, type Facts, factsOf, holdPlaces } from "./facts";
 import { Switches } from "./kill-switch";
 import { type LiveNeed, NEW_PROJECT, type SettlingCall, STOP_LABELS, stopNeed } from "./needs";
@@ -43,6 +45,7 @@ export class LiveEngine implements DenEngine {
   private readonly emitter = createEmitter();
   private readonly talk = new Conversation(this.state, this.emitter, () => this.now());
   private readonly picture = new Picture(this.state, this.emitter);
+  private readonly doing = new Doing();
   private readonly switches: Switches;
   private readonly questions: Questions;
   private data: LiveData | null = null;
@@ -143,6 +146,7 @@ export class LiveEngine implements DenEngine {
       this.questions.askNext();
     };
     this.state.offline = data.offline || (cutOff && !back);
+    this.doing.follow(data.atWork, this.now());
     if (first || cutOff || unseen || late || moved) {
       const changed = this.emitter.silently(take) || moved;
       if (unseen) this.missed ||= changed;
@@ -233,7 +237,9 @@ export class LiveEngine implements DenEngine {
 
   /** A tool call of the agent on a piece of work, as it happens. */
   activity(sessionId: string, act: { kind: ActivityKind; label: string; weight: number }): void {
-    if (this.picture.activity(sessionId, act)) this.settle();
+    this.doing.heard(sessionId, { act: act.kind, label: act.label } satisfies ActWords);
+    this.picture.activity(sessionId, act);
+    this.settle();
   }
 
   /** The first words, when the last ones are from a while ago: how things stand. */
@@ -477,6 +483,9 @@ export class LiveEngine implements DenEngine {
     const { state } = this;
     state.now = this.now();
     state.speaking = this.talk.underway || this.inTurn;
+    const isKnown = this.data !== null && !state.offline;
+    state.doing =
+      this.data && isKnown ? this.doing.now(this.data, this.talk.sentAt, state.works) : null;
     this.emitter.changed();
   }
 }

@@ -7,7 +7,6 @@ export class Turn {
   readonly element = make("section", "turn");
   readonly body = make("div", "exchange");
   private yours: HTMLElement | null = null;
-  private thinking: HTMLElement | null = null;
   speech: Speech | null = null;
   ask: Ask | null = null;
   private height = 0;
@@ -23,7 +22,6 @@ export class Turn {
   }
 
   addSpeech(speech: Speech): void {
-    this.setThinking(false);
     this.speech = speech;
     this.body.append(speech.element);
   }
@@ -35,14 +33,6 @@ export class Turn {
 
   get isOpenQuestion(): boolean {
     return this.ask !== null;
-  }
-
-  /** Between your message and the first words of the reply, once that takes a moment. */
-  setThinking(thinking: boolean): void {
-    if (thinking === (this.thinking !== null)) return;
-    this.thinking?.remove();
-    this.thinking = thinking ? make("p", "thinking", "Thinking") : null;
-    if (this.thinking) this.body.append(this.thinking);
   }
 
   /** The exchange is centred, so a new line moves what stands above it: gently, not with a jump. */

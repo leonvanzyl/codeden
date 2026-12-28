@@ -1,5 +1,6 @@
 import type { DenWork, MountWorld, WorldHost } from "../../model/engine";
 import { plural } from "../../model/words";
+import { DoingCue } from "../../talk/doing-cue";
 import "./exposure.css";
 import "./talk/talk.css";
 import "./talk/ask.css";
@@ -26,8 +27,9 @@ const SHIPPED_MS = 7400;
  */
 export const mount: MountWorld = (host) => {
   const { root, engine } = host;
-  const page = buildPage(root, host.controls);
-  const stops: (() => void)[] = [];
+  const doing = new DoingCue(engine, { isStill: () => host.reduced });
+  const page = buildPage(root, host.controls, doing.element);
+  const stops: (() => void)[] = [() => doing.destroy()];
 
   const sky = new Sky(page.canvas, host, {
     drawn: (minute) => {

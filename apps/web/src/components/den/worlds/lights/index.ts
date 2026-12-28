@@ -1,5 +1,6 @@
 import { onPageHidden, pageHidden } from "@/lib/page-hidden";
 import type { MountWorld } from "../../model/engine";
+import { DoingCue } from "../../talk/doing-cue";
 import { Hall, type PageSide } from "./scene/hall";
 import { layoutFor } from "./scene/layout";
 import { MAX_LETTERS } from "./scene/pour";
@@ -78,7 +79,9 @@ export const mount: MountWorld = (host) => {
   const controls = make("nav", "controls");
   controls.setAttribute("aria-label", "Factory");
   controls.append(breaker.button, host.controls);
-  talk.append(...conversation.elements, offline, composer.form, controls);
+  const doing = new DoingCue(engine, { isStill: () => host.reduced });
+  cleanup.add(() => doing.destroy());
+  talk.append(...conversation.elements, doing.element, offline, composer.form, controls);
   root.append(canvas, fade, talk);
 
   const measure = () => {
