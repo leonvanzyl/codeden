@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { SectionLabel } from "@/components/common/bits";
+import { PhoneNotificationSection } from "@/components/settings/phone-notifications";
 import {
   AutonomySettings,
   GeneralSettings,
@@ -93,7 +94,12 @@ const GROUPS: { label: string; sections: Section[] }[] = [
         id: "notifications",
         label: "Notifications",
         icon: Bell,
-        render: () => <NotificationSettings />,
+        render: () => (
+          <>
+            <NotificationSettings />
+            <PhoneNotificationSection />
+          </>
+        ),
       },
       { id: "voice", label: "Voice", icon: Mic, render: () => <VoiceSettings /> },
       {

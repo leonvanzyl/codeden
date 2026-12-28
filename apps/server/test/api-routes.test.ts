@@ -103,4 +103,25 @@ describe("api routes", () => {
       SecretsStatus.parse((await call("GET", "/secrets")).json()).keys.every((k) => !k.set),
     ).toBe(true);
   });
+
+  it("forgets a phone notification token when its server changes, so it never reaches another one", async () => {
+    for (const [key, field] of [
+      ["ntfy.token", "server"],
+      ["gotify.token", "gotifyServer"],
+    ]) {
+      const patch = (address: string) =>
+        call("PATCH", "/settings", { notifications: { phone: { [field as string]: address } } });
+      const isSet = async () =>
+        SecretsStatus.parse((await call("GET", "/secrets")).json()).keys.find((k) => k.key === key)
+          ?.set;
+      await patch("http://127.0.0.1:9");
+      await call("PUT", `/secrets/${key}`, { value: "tk_secret" });
+      await patch("http://127.0.0.1:9");
+      expect(await isSet()).toBe(true);
+      const changed = await patch("http://127.0.0.1:10");
+      expect(changed.status).toBe(200);
+      expect(changed.text).not.toContain("tk_secret");
+      expect(await isSet()).toBe(false);
+    }
+  });
 });

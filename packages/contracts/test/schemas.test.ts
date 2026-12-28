@@ -464,6 +464,25 @@ describe("settings", () => {
     expect(s.voice.readAloud.engine).toBe("browser");
     expect(s.voice.dictation.engine).toBe("browser");
   });
+
+  it("round-trips phone notifications and refuses addresses and topics that aren't plain", () => {
+    const phone = { enabled: true, service: "gotify", gotifyServer: "http://192.168.1.5:8080" };
+    expect(roundTrip(Settings, { notifications: { phone } }).notifications.phone).toMatchObject({
+      ...phone,
+      server: "https://ntfy.sh",
+      topic: null,
+    });
+    for (const bad of [
+      { server: "file:///etc/passwd" },
+      { server: "https://user:pass@ntfy.sh" },
+      { gotifyServer: "https://push.example.com/message?token=x" },
+      { openUrl: "javascript:alert(1)" },
+      { topic: "../v1/account" },
+      { topic: "a\r\nX-Evil: 1" },
+    ]) {
+      expect(Settings.safeParse({ notifications: { phone: bad } }).success).toBe(false);
+    }
+  });
 });
 
 describe("provider contracts", () => {
