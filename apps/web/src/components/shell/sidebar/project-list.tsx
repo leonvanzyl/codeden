@@ -33,6 +33,17 @@ const guard = {
   end: () => setTimeout(() => window.removeEventListener("click", swallowClick, true), 50),
 };
 
+/** Drags with the mouse only: a finger or pen on a row scrolls the list, its menu moves the project. */
+class MouseDragSensor extends PointerSensor {
+  static override activators: typeof PointerSensor.activators = PointerSensor.activators.map(
+    ({ eventName, handler }) => ({
+      eventName,
+      handler: (event, options) =>
+        event.nativeEvent.pointerType === "mouse" && handler(event, options),
+    }),
+  );
+}
+
 /** Drags move up and down only. */
 const verticalOnly: Modifier = ({ transform }) => ({ ...transform, x: 0 });
 
@@ -82,7 +93,7 @@ export function SortableProjectGroup({
 }) {
   const actions = useProjectActions();
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(MouseDragSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
   const ids = projects.map((p) => p.id);

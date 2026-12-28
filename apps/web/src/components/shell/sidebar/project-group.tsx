@@ -66,7 +66,7 @@ export interface ProjectDrag {
 /**
  * One project in the sidebar: its name opens it, and its active sessions are listed under it.
  * The rest of the project (its manager, automations, instructions) is on the project's own tabs.
- * The chevron folds the sessions away. The row drags after a few pixels (so clicks still open),
+ * The chevron folds the sessions away. A mouse drags the row after a few pixels (so clicks still open),
  * a grip in the gutter starts a keyboard move, and its menu pins, moves and archives the project.
  */
 export function ProjectGroup({
@@ -178,7 +178,12 @@ export function ProjectGroup({
             >
               <Plus className="size-3.5" />
             </Link>
-            <RowMenuButton menu={menu} entries={entries} label={`${project.name} actions`} />
+            <RowMenuButton
+              menu={menu}
+              entries={entries}
+              label={`${project.name} actions`}
+              className="pointer-coarse:size-9"
+            />
           </div>
         </div>
       </RowMenu>

@@ -1,9 +1,11 @@
 import { Bot, FolderPlus, House, Inbox, PanelLeftClose, Plus, Search, X } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { SectionLabel } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useProjectOnScreen } from "@/lib/active-project";
 import { splitPinned } from "@/lib/project-order";
 import { useSnapshot } from "@/lib/queries";
 import { formatCombo, shortcut } from "@/lib/shortcuts";
@@ -20,7 +22,8 @@ import { SidebarFooter } from "./sidebar-footer";
 
 /**
  * The way around: start a session, the places that span every project, then each project with its
- * active sessions, and what is set up once at the foot.
+ * active sessions, and what is set up once at the foot. In the drawer (`onClose`) the places scroll
+ * with the projects and the foot is one row, so a phone's height goes to the projects.
  */
 export function Sidebar({ width, onClose }: { width: number | string; onClose?: () => void }) {
   const { data } = useSnapshot();
@@ -33,6 +36,52 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
   const urgent = inbox.some((i) => i.kind === "approval" || i.kind === "question");
   const orchestrator = data?.sessions.findLast((s) => s.role === "orchestrator" && !s.archivedAt);
   const { pinned, others } = splitPinned(data?.projects ?? []);
+
+  const drawer = Boolean(onClose);
+  const onScreen = useProjectOnScreen();
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!drawer || !onScreen) return;
+    const project = list.current?.querySelector(`[data-project-id="${CSS.escape(onScreen)}"]`);
+    project?.scrollIntoView({ block: "nearest" });
+  }, [drawer, onScreen]);
+
+  const places = (
+    <nav aria-label="Main" className="flex flex-col gap-px px-3">
+      <NavRow href="/" link={{ to: "/" }}>
+        <House className="size-4 text-muted-foreground" />
+        <span className="flex-1">Home</span>
+      </NavRow>
+      <NavRow href="/inbox" link={{ to: "/inbox" }}>
+        <Inbox className="size-4 text-muted-foreground" />
+        <span className="flex-1">Inbox</span>
+        {inbox.length > 0 && (
+          <span
+            className={cn(
+              "text-xs tabular-nums",
+              urgent ? "font-semibold text-status-waiting" : "text-muted-foreground",
+            )}
+          >
+            {inbox.length}
+          </span>
+        )}
+      </NavRow>
+      <NavRow href="/orchestrator" link={{ to: "/orchestrator" }}>
+        <Bot className="size-4 text-muted-foreground" />
+        <span className="flex-1">Orchestrator</span>
+        {orchestrator && ["running", "waiting"].includes(orchestrator.status) && (
+          <StatusDot status={orchestrator.status} />
+        )}
+      </NavRow>
+      <button type="button" onClick={() => openPalette(true)} className={rowBase}>
+        <Search className="size-4 text-muted-foreground" />
+        <span className="flex-1 text-left">Search</span>
+        <span className="text-xs text-muted-foreground pointer-coarse:hidden">
+          {formatCombo(shortcut("palette").combo)}
+        </span>
+      </button>
+    </nav>
+  );
 
   return (
     <aside
@@ -76,40 +125,7 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
         <NewSessionAction />
       </div>
 
-      <nav aria-label="Main" className="flex flex-col gap-px px-3">
-        <NavRow href="/" link={{ to: "/" }}>
-          <House className="size-4 text-muted-foreground" />
-          <span className="flex-1">Home</span>
-        </NavRow>
-        <NavRow href="/inbox" link={{ to: "/inbox" }}>
-          <Inbox className="size-4 text-muted-foreground" />
-          <span className="flex-1">Inbox</span>
-          {inbox.length > 0 && (
-            <span
-              className={cn(
-                "text-xs tabular-nums",
-                urgent ? "font-semibold text-status-waiting" : "text-muted-foreground",
-              )}
-            >
-              {inbox.length}
-            </span>
-          )}
-        </NavRow>
-        <NavRow href="/orchestrator" link={{ to: "/orchestrator" }}>
-          <Bot className="size-4 text-muted-foreground" />
-          <span className="flex-1">Orchestrator</span>
-          {orchestrator && ["running", "waiting"].includes(orchestrator.status) && (
-            <StatusDot status={orchestrator.status} />
-          )}
-        </NavRow>
-        <button type="button" onClick={() => openPalette(true)} className={rowBase}>
-          <Search className="size-4 text-muted-foreground" />
-          <span className="flex-1 text-left">Search</span>
-          <span className="text-xs text-muted-foreground pointer-coarse:hidden">
-            {formatCombo(shortcut("palette").combo)}
-          </span>
-        </button>
-      </nav>
+      {!drawer && places}
 
       {/*
         The scroll area wraps its content in a `display: table` box that grows to the widest
@@ -117,10 +133,15 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
         width, so titles end in an ellipsis and trailing details stay visible.
       */}
       <ScrollArea
+        ref={list}
         data-testid="sidebar-projects"
-        className="mt-4 min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!"
+        className={cn(
+          "min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!",
+          !drawer && "mt-4",
+        )}
       >
-        <div className="flex min-w-0 flex-col gap-0.5 px-3 pb-3">
+        {drawer && places}
+        <div className={cn("flex min-w-0 flex-col gap-0.5 px-3 pb-3", drawer && "mt-4")}>
           {pinned.length > 0 && (
             <section aria-label="Pinned projects" className="flex flex-col gap-0.5">
               <div className="flex h-7 items-center pl-2.5">
@@ -175,7 +196,7 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
         </div>
       </ScrollArea>
 
-      <SidebarFooter />
+      <SidebarFooter compact={drawer} />
     </aside>
   );
 }
