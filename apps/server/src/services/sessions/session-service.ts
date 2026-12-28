@@ -25,12 +25,12 @@ import type {
   UserInput,
   WorkspaceRequest,
 } from "@codeden/contracts";
-import { isActiveSession } from "@codeden/contracts";
+import { isActiveSession, SessionStatus } from "@codeden/contracts";
 import type { SandboxService } from "../../execution/sandboxes";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
-import { badRequest, conflict, RunnerLoginRequired, ServiceError } from "../errors";
+import { badRequest, conflict, errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
@@ -56,6 +56,7 @@ import type { LaunchFork, SessionLauncher } from "./launcher";
 import type { Outbox } from "./outbox";
 import { isTransientRunnerError, isTurnRunningError, OutboxHolds } from "./outbox-holds";
 import {
+  type AgentsUnrestrictedProjects,
   allowedLevel,
   planModeUnsupported,
   readOnlyUnsupported,
@@ -181,7 +182,8 @@ export class SessionService {
       if (req.autonomy === "read_only") {
         this.assertReadOnlySupported(session.role, session.provider, req.autonomy, id);
       }
-      const refused = req.autonomy === "unrestricted" && unrestrictedRefused(session);
+      const refused =
+        req.autonomy === "unrestricted" && unrestrictedRefused(session, this.agentsUnrestricted());
       if (refused) throw badRequest(refused, "unrestricted_refused");
       if (req.planMode !== undefined) {
         this.assertPlanModeSupported(session.role, session.provider, id);
@@ -194,7 +196,39 @@ export class SessionService {
       // Changing models never carries a paid tier over implicitly.
       else if (model !== session.model && session.speed) req = { ...req, speed: null };
     }
-    return updateSession(this.deps.repo, this.runnerOf(id), id, req);
+    return updateSession(this.deps.repo, this.runnerOf(id), id, req, this.agentsUnrestricted());
+  }
+
+  /** The projects whose agents may run Unrestricted (`Settings.autonomy`, §11.2). */
+  private agentsUnrestricted(): AgentsUnrestrictedProjects {
+    return this.deps.settings.get().autonomy.agentsUnrestrictedProjects;
+  }
+
+  /**
+   * Once a project's "Agents may run Unrestricted" switch is turned off (§11.2): move its open
+   * agent sessions that may no longer run Unrestricted to Full, live, as their Permissions picker
+   * would, so an agent's work doesn't keep the level until its next launch. Returns the sessions
+   * it couldn't change, with the reason.
+   */
+  async lowerUnrestricted(projectIds: readonly string[]): Promise<string[]> {
+    const allowed = this.agentsUnrestricted();
+    // Not `failed`: a failed turn leaves the agent running for the next message.
+    const status = SessionStatus.options.filter((s) => s !== "completed" && s !== "stopped");
+    const open = projectIds.flatMap((projectId) =>
+      this.deps.repo
+        .list({ projectId, role: "agent", status })
+        .filter((s) => s.autonomy === "unrestricted" && unrestrictedRefused(s, allowed) !== null),
+    );
+    const results = await Promise.allSettled(
+      open.map(async (s) => {
+        // A start in flight carries the old level: change it once the runner hosts the session.
+        await this.launching.get(s.id)?.catch(() => undefined);
+        return this.update(s.id, { autonomy: "full" });
+      }),
+    );
+    return results.flatMap((r, i) =>
+      r.status === "rejected" ? [`${open[i]?.id}: ${errorMessage(r.reason)}`] : [],
+    );
   }
 
   /**
@@ -790,7 +824,7 @@ export class SessionService {
       }));
     }
     const runner = this.runnerOf(session.id);
-    await applyPendingConfig(this.deps.repo, runner, session);
+    await applyPendingConfig(this.deps.repo, runner, session, this.agentsUnrestricted());
     const previous = session.status;
     const turnsBefore = this.deps.repo.turnCount(session.id);
     // Messaging an archived agent session brings it back; an archived role session never gets
@@ -995,6 +1029,7 @@ export class SessionService {
     const autonomy = allowedLevel(
       req.autonomy ?? project?.autonomy ?? settings.autonomy.default,
       req,
+      settings.autonomy.agentsUnrestrictedProjects,
     );
     // A `docker` project's sessions run in containers, which no provider credentials reach yet.
     this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));

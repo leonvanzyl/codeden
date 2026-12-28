@@ -67,7 +67,7 @@ describe("updateSession with autonomy", () => {
 
   it("saves the level with session.updated and asks the runner to apply it", async () => {
     const runner = stubRunner();
-    const updated = await updateSession(repo, runner.port, session.id, { autonomy: "full" });
+    const updated = await updateSession(repo, runner.port, session.id, { autonomy: "full" }, []);
     expect(updated.autonomy).toBe("full");
     expect(repo.get(session.id).autonomy).toBe("full");
     expect(runner.commands).toEqual([

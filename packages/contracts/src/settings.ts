@@ -110,6 +110,16 @@ export const Settings = z.object({
   autonomy: z
     .object({
       default: AutonomyLevel.default("auto"),
+      /**
+       * Ids of the projects whose switch "Agents may run Unrestricted in this project" is on
+       * (§11.2). There, agent sessions the factory, a PM, the orchestrator or an automation
+       * starts, sessions from an accepted triage decision, and forks or handoffs of their work run
+       * at the level they would get anyway (the one asked for, else the project's or Settings'
+       * default), Unrestricted included, instead of Full. The guards every level keeps still
+       * hold, the orchestrator and PMs stay read-only, and automations still can't ask for
+       * Unrestricted themselves. Empty by default: off in every project.
+       */
+      agentsUnrestrictedProjects: z.array(z.string().min(1).max(200)).max(500).default([]),
     })
     .prefault({}),
   providers: z

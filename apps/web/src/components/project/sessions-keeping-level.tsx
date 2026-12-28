@@ -108,7 +108,14 @@ export function SessionsKeepingLevel({
   projectId: string;
   level: AutonomyLevel;
 }) {
-  const keeping = useSnapshotData((s) => sessionsKeepingLevel(s.sessions, projectId, level), []);
+  const agentsUnrestricted = useSnapshotData(
+    (s) => s.settings.autonomy.agentsUnrestrictedProjects.includes(projectId),
+    false,
+  );
+  const keeping = useSnapshotData(
+    (s) => sessionsKeepingLevel(s.sessions, projectId, level, agentsUnrestricted),
+    [],
+  );
   const providers = useSnapshotData((s) => s.runner.providers, []);
   const [confirming, setConfirming] = useState<LevelChange[] | null>(null);
   const [failed, setFailed] = useState<Failures | null>(null);
@@ -120,7 +127,7 @@ export function SessionsKeepingLevel({
     apply.mutate(changes);
   };
   const start = () => {
-    const changes = planLevelChanges(keeping, level, providers);
+    const changes = planLevelChanges(keeping, level, providers, agentsUnrestricted);
     if (changes.some((c) => c.raises)) setConfirming(changes);
     else run(changes);
   };

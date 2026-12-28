@@ -325,6 +325,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    agentsUnrestricted: () => opts.settings.get().autonomy.agentsUnrestrictedProjects,
     toolServers: (session) => agentConfig.toolServers(session),
     log: opts.log,
   });

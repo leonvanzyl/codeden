@@ -464,6 +464,15 @@ describe("settings", () => {
     expect(s.voice.readAloud.engine).toBe("browser");
     expect(s.voice.dictation.engine).toBe("browser");
   });
+
+  it("lets agents run Unrestricted in no project unless its id is listed", () => {
+    expect(Settings.parse({ autonomy: { default: "full" } }).autonomy).toEqual({
+      default: "full",
+      agentsUnrestrictedProjects: [],
+    });
+    const autonomy = { agentsUnrestrictedProjects: ["p1", "p2"] };
+    expect(roundTrip(Settings, { autonomy }).autonomy).toMatchObject(autonomy);
+  });
 });
 
 describe("provider contracts", () => {

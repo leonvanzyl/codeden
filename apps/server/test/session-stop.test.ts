@@ -1,10 +1,11 @@
 import { join } from "node:path";
-import type {
-  RunnerCommandName,
-  RunnerCommandOf,
-  RunnerEvent,
-  Session,
-  UserInput,
+import {
+  defaultSettings,
+  type RunnerCommandName,
+  type RunnerCommandOf,
+  type RunnerEvent,
+  type Session,
+  type UserInput,
 } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ingestRunnerEvents } from "../src/events/ingest-batch";
@@ -55,6 +56,7 @@ beforeEach(() => {
   sessions = new SessionService({
     repo: env.repo,
     projects: { get: () => env.githubProject } as unknown as ProjectService,
+    settings: { get: () => defaultSettings() },
     runner,
     inbox: env.inbox,
     launcher: {},

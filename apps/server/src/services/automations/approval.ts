@@ -60,7 +60,7 @@ export interface RunApproval {
  * switched on before approvals were recorded, and any change to what it does since switches it
  * off) and one that is off gets no more than the project's default, like any session a PM starts.
  * Never Unrestricted (#695); on an Unrestricted default, the session the automation starts gets
- * Full (`allowedLevel`).
+ * Full (`allowedLevel`), unless its project lets agents run Unrestricted.
  */
 export function runAutonomy(a: Automation, run: RunApproval): AutomationLevel | undefined {
   const asked = askedAutonomy(a);
