@@ -23,6 +23,7 @@ import {
   ServerToClientMessage,
   Session,
   SessionOptions,
+  SessionSnapshot,
   Settings,
   SetupCheck,
   Snapshot,
@@ -601,6 +602,11 @@ describe("ui websocket", () => {
         lastError: null,
       },
     });
+    const session = { seq: 3, session: sampleSession, threads: [], turns: [], items: [] };
+    // An older server sends no usage.
+    expect(roundTrip(SessionSnapshot, session).usage).toBeUndefined();
+    const usage = { contextTokens: 84_000, contextWindow: 200_000 };
+    expect(roundTrip(SessionSnapshot, { ...session, usage }).usage).toEqual(usage);
   });
 });
 

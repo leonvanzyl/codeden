@@ -5,6 +5,7 @@ import { memo } from "react";
 import { StatusDot } from "@/components/common/status-dot";
 import { ReadOnlyBadge } from "@/components/orchestration/role-badge";
 import { MobileNavButton } from "@/components/shell/mobile-nav";
+import { SessionContextChip } from "@/components/usage/context-chip";
 import { SessionCostChip } from "@/components/usage/session-cost";
 import { forkOriginLabel, isHandoff, isReview } from "@/lib/fork-origin";
 import { statusLabel, statusTone } from "@/lib/format";
@@ -56,9 +57,9 @@ function workspaceNote(session: Session): string | null {
 /**
  * Top bar of a thread: where it is, its title and its state, then what you can do. The status is
  * spelled out only when it needs you (waiting, failed) or the session is archived; the dot says
- * the rest. Facts about the session (worktree, model, permissions, context) are in Session
- * details and under the message box, so the bar repeats only the branch, the issue or pull
- * request, and the cost, as room allows.
+ * the rest. Facts about the session (worktree, model, permissions) are in Session details and
+ * under the message box, so the bar repeats only the branch, the issue or pull request, the cost
+ * and how full the context is, as room allows.
  */
 export const ThreadHeader = memo(function ThreadHeader({
   session,
@@ -161,6 +162,7 @@ export const ThreadHeader = memo(function ThreadHeader({
           </span>
         )}
         <SessionCostChip sessionId={session.id} className="hidden @[46rem]:inline-flex" />
+        <SessionContextChip session={session} />
         {/* Agents show their permissions under the message box; the PM and the orchestrator
             have no permission picker there, so their read-only badge stays. */}
         {session.role !== "agent" && <ReadOnlyBadge />}
