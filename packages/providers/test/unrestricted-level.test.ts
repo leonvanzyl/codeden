@@ -248,7 +248,10 @@ describe("Unrestricted (#695): OpenCode", () => {
     const policy = new OpenCodePolicy("unrestricted", ctx);
     const guarded = [...GUARDED_READS.map(read), edit(ALLOW_LIST), ...GUARDED_COMMANDS.map(shell)];
     for (const call of guarded) {
-      expect(policy.decide(call).kind, JSON.stringify(call.request)).toBe("ask");
+      // A path only known when it runs is refused once first (`run-time-paths.test.ts`).
+      const first = policy.decide(call);
+      const kind = first.kind === "deny" ? policy.decide(call).kind : first.kind;
+      expect(kind, JSON.stringify(call.request)).toBe("ask");
     }
     const full = new OpenCodePolicy("full", ctx);
     const task = { request: { id: "p", sessionID: "s", action: "task", resources: ["*"] } };

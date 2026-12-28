@@ -10,6 +10,7 @@ import {
   type RiskAssessment,
   type RiskContext,
 } from "../policy/risk";
+import { RunTimePaths } from "../policy/run-time-paths";
 import { workdirRisk } from "../policy/workdir";
 import { str } from "../util/text";
 import type { OcPermissionRequest } from "./protocol";
@@ -48,6 +49,7 @@ const ALLOW: PolicyDecision = { kind: "allow" };
  */
 export class OpenCodePolicy {
   private readonly sessionAllow = new Set<string>();
+  private readonly runTimePaths = new RunTimePaths();
 
   constructor(
     private autonomy: AutonomyLevel,
@@ -120,6 +122,8 @@ export class OpenCodePolicy {
       const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly });
       return reason ? { kind: "deny", message: `This session is read-only: ${reason}.` } : ALLOW;
     }
+    const refusal = this.runTimePaths.refusal(this.autonomy, risk, this.key(call));
+    if (refusal) return { kind: "deny", message: refusal };
     return this.gate(risk, "command");
   }
 
