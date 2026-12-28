@@ -64,8 +64,9 @@ export class DoingCue {
     element.addEventListener("transitionend", (event) => {
       if (event.target === element) this.on.resized?.();
     });
-    this.off = engine.subscribe(() => this.look());
     this.look();
+    // Last: a world that fails to open must leave nothing behind that listens.
+    this.off = engine.subscribe(() => this.look());
   }
 
   /** Whether it takes room now. */

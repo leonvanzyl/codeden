@@ -72,6 +72,9 @@
     border-radius: 6px;
     cursor: default;
   }
+  .target[data-asks="true"] {
+    cursor: pointer;
+  }
   .label {
     position: absolute;
     top: 0;

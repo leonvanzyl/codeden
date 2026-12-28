@@ -73,7 +73,6 @@ export const mount: MountWorld = (host) => {
   const fade = make("canvas", "fade");
   for (const element of [canvas, fade]) element.setAttribute("aria-hidden", "true");
   const talk = make("section", "talk");
-  talk.setAttribute("aria-label", "Conversation with the orchestrator");
   const offline = make("p", "offline", "Not connected. What you see may be out of date.");
   offline.setAttribute("role", "status");
   const controls = make("nav", "controls");
@@ -100,6 +99,7 @@ export const mount: MountWorld = (host) => {
     conversation.sync();
     composer.look();
     offline.hidden = !state.offline;
+    talk.setAttribute("aria-label", `Conversation with ${state.partner}`);
     controls.dataset.stopped = String(state.stopped);
     wake();
   };
@@ -184,6 +184,11 @@ export const mount: MountWorld = (host) => {
           made.hand.hold(piece);
           made.signs.setPointed(piece !== null);
         },
+        canAsk: ({ work }) => !!work.need && work.need.id !== conversation.asking?.need?.id,
+        ask: ({ work }) => {
+          if (work.need) engine.recall(work.need.id);
+          composer.focus();
+        },
       },
       cleanup,
     );
@@ -202,7 +207,10 @@ export const mount: MountWorld = (host) => {
       made.hand.point(event.clientX - left, event.clientY - top);
     });
     // The card forgot every picture it had: all of them are drawn again.
-    const redraw = () => made.reset();
+    const redraw = () => {
+      made.renderer.restored();
+      made.reset();
+    };
     canvas.addEventListener("webglcontextrestored", redraw);
     cleanup.add(() => canvas.removeEventListener("webglcontextrestored", redraw));
     cleanup.add(

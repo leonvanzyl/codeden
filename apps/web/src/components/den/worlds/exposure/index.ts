@@ -1,6 +1,7 @@
 import type { DenWork, MountWorld, WorldHost } from "../../model/engine";
 import { plural } from "../../model/words";
 import { DoingCue } from "../../talk/doing-cue";
+import { AtWork } from "./at-work";
 import "./exposure.css";
 import "./talk/talk.css";
 import "./talk/ask.css";
@@ -36,11 +37,13 @@ export const mount: MountWorld = (host) => {
       showClock(minute);
       label.update();
       walk.follow();
+      atWork.follow();
     },
     plateDone: (day, shipped) =>
       label.tellDay(day, `${plural(shipped, "change")} shipped`.replace(/^./, upper), 6400),
   });
   const label = new Label(page, sky, page.log);
+  const atWork = new AtWork(page.atWork, sky);
   let asking: Conversation | null = null;
   const composer: Composer = new Composer({
     engine,
@@ -88,8 +91,15 @@ export const mount: MountWorld = (host) => {
   const conversation = new Conversation({ host, page, sky, composer, numberButton });
   asking = conversation;
   composer.look();
-  const openQuestion = (workId: string) =>
-    conversation.showQuestion((need) => need.workId === workId);
+  /** The conversation asks one thing at a time; whoever reaches for another wants that one now. */
+  const openQuestion = (workId: string) => {
+    const show = () => conversation.showQuestion((need) => need.workId === workId);
+    if (show()) return true;
+    const need = engine.work(workId)?.need;
+    if (!need) return false;
+    engine.recall(need.id);
+    return show();
+  };
   const walk = new Walk({ engine, page, sky, label, open: openQuestion });
 
   const showClock = (minute: number) => {

@@ -40,7 +40,7 @@ export function buildParts(controls: HTMLElement, doing: HTMLElement): Parts {
   const root = make("div", "page");
   const field = make("textarea", "field", {
     rows: 1,
-    ariaLabel: "Talk to the orchestrator",
+    ariaLabel: "Write a message",
     spellcheck: false,
   });
   field.setAttribute("enterkeyhint", "send");

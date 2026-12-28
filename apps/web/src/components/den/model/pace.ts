@@ -47,6 +47,10 @@ export class Pace {
   private good = 0;
   private isOver = false;
   private readonly offHidden = onPageHidden(() => this.interrupted());
+  /** What the card was still to answer was lost with everything else it had. */
+  private readonly forget = () => {
+    this.sent = null;
+  };
 
   constructor(
     /** What the world draws on with WebGL 2. */
@@ -54,6 +58,7 @@ export class Pace {
     private readonly giveUp: (reason: TooSlowError) => void,
     private readonly now: () => number = () => performance.now(),
   ) {
+    canvas.addEventListener("webglcontextrestored", this.forget);
     window.addEventListener("keydown", this.typed, { capture: true, passive: true });
     window.addEventListener("input", this.typed, { capture: true, passive: true });
   }
@@ -61,6 +66,7 @@ export class Pace {
   destroy(): void {
     this.isOver = true;
     this.offHidden();
+    this.canvas.removeEventListener("webglcontextrestored", this.forget);
     window.removeEventListener("keydown", this.typed, true);
     window.removeEventListener("input", this.typed, true);
   }
@@ -102,7 +108,8 @@ export class Pace {
   private get isStillDrawing(): boolean {
     const { gl, sent } = this;
     if (!gl || !sent || gl.isContextLost()) return false;
-    if (gl.getSyncParameter(sent, gl.SYNC_STATUS) !== gl.SIGNALED) return true;
+    // Null when it can't be asked any more, which is no reason to wait for it.
+    if (gl.getSyncParameter(sent, gl.SYNC_STATUS) === gl.UNSIGNALED) return true;
     gl.deleteSync(sent);
     this.sent = null;
     return false;

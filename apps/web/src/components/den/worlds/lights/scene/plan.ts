@@ -41,3 +41,5 @@ export const TOOLS_UP = 14.4;
 export const LAMP = { pivot: 21.4, drop: 11.4 };
 /** A piece of work: a block about as wide as a lorry is long, on a carrier. */
 export const PIECE = { width: 6.5, height: 5.72, depth: 2.2, rawDepth: 3.1, base: 1.25 };
+/** More than this at once can't be told apart; the rest are only in the list of the work. */
+export const MAX_PIECES = 64;

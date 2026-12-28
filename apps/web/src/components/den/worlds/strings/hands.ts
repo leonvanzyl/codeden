@@ -23,6 +23,9 @@ export interface HandsOptions {
   stage: Stage;
   /** Esc on a string: back to the line you write on. */
   leave: () => void;
+  /** Whether it waits for the person with a question that isn't asked yet, and asking that. */
+  canAsk: (work: DenWork) => boolean;
+  ask: (work: DenWork) => void;
 }
 
 /**
@@ -73,6 +76,7 @@ export class Hands {
     }
     clearTimeout(this.forgetting);
     this.told = { work, x, y };
+    this.given.root.style.cursor = this.given.canAsk(work) ? "pointer" : "";
     this.title.textContent = work.title;
     this.track.show(work);
     this.detail.textContent = detailOf(work);
@@ -106,6 +110,7 @@ export class Hands {
   forget = (): void => {
     if (!this.told) return;
     this.told = null;
+    this.given.root.style.cursor = "";
     this.label.hidden = true;
     this.given.stage.clearings.label = null;
     this.given.stage.request();
@@ -250,12 +255,18 @@ export class Hands {
     }
     const { strand, along } = best;
     this.tell(strand, x, y, 5);
+    if (strand.work) this.press(strand.work);
     if (strand.broken || strand.bend.value > 0.02) return;
     strand.strike(along, 9);
     strand.glow = Math.max(strand.glow, 0.45);
     it.sound.touch(strand, 0.4);
     stage.request();
   };
+
+  /** One that waits for the person says what for. */
+  private press(work: DenWork): void {
+    if (this.given.canAsk(work)) this.given.ask(work);
+  }
 
   // ---- the keyboard, and everyone who can't see the strings ------------------------------------
 
@@ -286,6 +297,10 @@ export class Hands {
       this.focused = id;
       const strand = this.given.it.working.get(id);
       if (strand) this.tell(strand, strand.beadX, strand.beadY);
+    };
+    mark.onclick = () => {
+      const { work } = this.given.it.working.get(id) ?? {};
+      if (work) this.press(work);
     };
     mark.onblur = () => {
       this.focused = null;

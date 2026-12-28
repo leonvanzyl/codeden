@@ -305,6 +305,8 @@ export function createDemoEngine({
       settle();
     },
     loadEarlier() {},
+    // The story asks one thing at a time, and it is on screen.
+    recall() {},
     askStop() {
       day.inCharge = "you";
       askWhichStop(day);

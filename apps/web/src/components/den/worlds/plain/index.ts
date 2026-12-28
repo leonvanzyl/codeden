@@ -1,5 +1,5 @@
 import { DOCUMENT } from "../../model/documents";
-import type { DenMessage, DenNeed, MountWorld } from "../../model/engine";
+import type { DenMessage, DenNeed, DenWork, MountWorld } from "../../model/engine";
 import { linkedNodes } from "../../model/links";
 import { troubleText } from "../../model/trouble";
 import { describeWork } from "../../model/work-words";
@@ -105,6 +105,19 @@ export const mount: MountWorld = (host) => {
       },
     };
   };
+  /** Work in one sentence. What waits for you and isn't asked right now can be asked here. */
+  const row = (w: DenWork) => {
+    const item = make("li", { textContent: `${describeWork(w)} ` });
+    const { need } = w;
+    const isAsked = engine.state.messages.some((m) => m.need?.id === need?.id && !m.answered);
+    if (!need || isAsked) return item;
+    const button = make("button", { type: "button", className: "instead" });
+    button.textContent = "Answer it now";
+    button.onclick = () => engine.recall(need.id);
+    item.append(button);
+    return item;
+  };
+  let listed = "";
   const lines = new Map<string, ReturnType<typeof line>>();
   const draw = () => {
     const { state } = engine;
@@ -127,7 +140,11 @@ export const mount: MountWorld = (host) => {
     for (const { fit } of lines.values()) fit();
     if (atEnd) log.scrollTop = log.scrollHeight;
     const live = state.works.filter((w) => w.state !== "done" && w.state !== "dropped");
-    work.replaceChildren(...live.map((w) => make("li", { textContent: describeWork(w) })));
+    const rows = live.map(row);
+    const list = rows.map((r) => r.textContent).join("\n");
+    // Only when it says something else: a button in it can have the keyboard.
+    if (list !== listed) work.replaceChildren(...rows);
+    listed = list;
     offline.hidden = !state.offline;
     const meaning = meaningOf(state);
     stop.textContent = NAMES[meaning];

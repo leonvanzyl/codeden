@@ -105,6 +105,7 @@ export class Day {
       messages: this.hello === null ? [] : [this.message("den", this.hello)],
       stopped: false,
       draining: false,
+      partner: "the orchestrator",
       speaking: false,
       doing: null,
       earlier: false,

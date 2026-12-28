@@ -13,5 +13,5 @@ const ACTS: Record<SeenKind, { kind: ActivityKind; weight: number }> = {
 };
 
 export function actOf(activity: Activity) {
-  return { ...ACTS[activity.kind], label: activityWords(activity).label };
+  return { ...ACTS[activity.kind], ...activityWords(activity) };
 }

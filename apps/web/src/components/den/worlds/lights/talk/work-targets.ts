@@ -18,7 +18,8 @@ interface Target {
 
 /**
  * Every piece in the hall can be pointed at, tapped or tabbed to, and then says what it is: its
- * title, the phase it is in and, in a few words, what is happening to it.
+ * title, the phase it is in and, in a few words, what is happening to it. Pressing one that waits
+ * for the person asks its question.
  */
 export class WorkTargets {
   readonly group = make("div", "targets");
@@ -35,7 +36,12 @@ export class WorkTargets {
       pieces: () => Iterable<Piece>;
       get: (id: string) => Piece | undefined;
     },
-    private readonly on: { point: (piece: Piece | null) => void },
+    private readonly on: {
+      point: (piece: Piece | null) => void;
+      /** Whether pressing it brings up something that isn't asked yet. */
+      canAsk: (piece: Piece) => boolean;
+      ask: (piece: Piece) => void;
+    },
     cleanup: Cleanup,
   ) {
     this.group.setAttribute("role", "group");
@@ -58,6 +64,7 @@ export class WorkTargets {
       const target = this.targets.get(id) ?? this.create(id);
       const name = `${piece.work.title}, ${labelLine(piece.work)}`;
       if (target.button.ariaLabel !== name) target.button.ariaLabel = name;
+      target.button.dataset.asks = String(this.on.canAsk(piece));
       this.place(target, piece);
     }
     for (const [id, target] of this.targets) {
@@ -78,7 +85,11 @@ export class WorkTargets {
     button.addEventListener("pointerleave", (event) => event.pointerType === "mouse" && hide());
     button.addEventListener("focus", show);
     button.addEventListener("blur", hide);
-    button.addEventListener("click", show);
+    button.addEventListener("click", () => {
+      show();
+      const piece = this.hall.get(id);
+      if (piece && this.on.canAsk(piece)) this.on.ask(piece);
+    });
     this.group.append(button);
     const target = { button, left: 0, top: 0, key: "" };
     this.targets.set(id, target);

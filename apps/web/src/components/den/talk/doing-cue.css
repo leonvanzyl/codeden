@@ -83,11 +83,6 @@
   display: none;
 }
 
-/* Agents at work while nobody waits for an answer: the same, but it stands back. */
-.den-doing[data-who="agents"] .den-doing-label {
-  animation-duration: 5s;
-}
-
 [data-motion="reduced"] .den-doing,
 [data-motion="reduced"] .den-doing[data-on] {
   transition: opacity 0.2s;
@@ -100,6 +95,11 @@
   color: var(--doing-ink);
   animation: none;
 }
+/* Agents at work while nobody waits for an answer: the same, but it stands back. */
+.den-doing[data-who="agents"] .den-doing-label {
+  animation-duration: 5s;
+}
+
 @media (forced-colors: active) {
   .den-doing-label {
     background: none;

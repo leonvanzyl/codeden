@@ -21,6 +21,10 @@ export interface Page {
   /** One button per piece of work, in order of time, for the keyboard and screen readers. */
   walk: HTMLElement;
   log: HTMLElement;
+  /** The way to what came while something else was read. */
+  newer: HTMLButtonElement;
+  /** Rings around the stars that agents work on. */
+  atWork: HTMLElement;
   /** Letters on their way from the field to the conversation. */
   lift: HTMLElement;
   /** What went wrong, or that the connection is gone. */
@@ -45,7 +49,8 @@ export function buildPage(
   const label = make("div", "label");
   const clock = make("time", "clock");
   const opening = make("div", "opening-clock", "00:00");
-  for (const picture of [canvas, label, clock, opening]) {
+  const atWork = make("div", "at-work");
+  for (const picture of [canvas, label, clock, opening, atWork]) {
     picture.setAttribute("aria-hidden", "true");
   }
 
@@ -56,8 +61,11 @@ export function buildPage(
   const log = make("div", "log");
   log.setAttribute("role", "log");
   log.setAttribute("aria-live", "polite");
-  log.setAttribute("aria-label", "Conversation with the orchestrator");
+  log.setAttribute("aria-label", "Conversation");
   log.tabIndex = 0;
+  const newer = make("button", "newer");
+  newer.type = "button";
+  newer.hidden = true;
 
   const lift = make("div", "lift");
   lift.setAttribute("aria-hidden", "true");
@@ -68,7 +76,7 @@ export function buildPage(
   form.autocomplete = "off";
   const field = make("textarea", "field");
   field.rows = 1;
-  field.setAttribute("aria-label", "Message the orchestrator");
+  field.setAttribute("aria-label", "Write a message");
   field.enterKeyHint = "send";
   const send = make("button", "send");
   send.type = "submit";
@@ -82,7 +90,8 @@ export function buildPage(
   controls.append(stop);
   if (cog) controls.append(cog);
 
-  root.append(canvas, clock, label, opening, walk, log, lift, doing, notice, form, controls);
+  root.append(canvas, atWork, clock, label, opening, walk, log, newer, lift, doing, notice);
+  root.append(form, controls);
   return {
     canvas,
     label,
@@ -90,6 +99,8 @@ export function buildPage(
     opening,
     walk,
     log,
+    newer,
+    atWork,
     lift,
     notice,
     form,

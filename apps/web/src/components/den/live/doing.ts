@@ -1,17 +1,19 @@
 import type { Item } from "@codeden/contracts";
-import { activeTurn, type TranscriptState } from "@/lib/transcript/reducer";
+import type { TranscriptState, TurnState } from "@/lib/transcript/reducer";
 import type { DenDoing, DenWork } from "../model/engine";
 import { beingDone } from "../model/phase";
+import type { Room } from "../model/room";
 import { plural } from "../model/words";
 import { type ActWords, nowDoing } from "./act-words";
 import type { LiveData } from "./ports";
+import { runningTurn } from "./transcript";
 
 /** A session that is in a turn right now, other than the orchestrator's. */
 export interface AtWork {
   sessionId: string;
   isManager: boolean;
   title: string | null;
-  project: { id: string; name: string; createdAt: number };
+  project: { id: string; name: string };
 }
 
 /** A turn that began this long before a message isn't about it. */
@@ -19,7 +21,7 @@ const BEFORE_MS = 1500;
 const LONGEST_TITLE = 60;
 
 /**
- * What is being done while the person waits: the orchestrator's own turn, from the moment they
+ * What is being done while the person waits: the turn of whoever they talk to, from the moment they
  * have said something until it has finished, and otherwise the agents at work on what is shown.
  */
 export class Doing {
@@ -46,39 +48,41 @@ export class Doing {
   }
 
   /** `sentAt`: since when something the person said is on its way; null: nothing is. */
-  now(data: LiveData, sentAt: number | null, works: readonly DenWork[]): DenDoing | null {
-    return this.chats(data, sentAt) ?? this.agents(data, works);
+  now(
+    data: LiveData,
+    { room, sentAt, works }: { room: Room; sentAt: number | null; works: readonly DenWork[] },
+  ): DenDoing | null {
+    return this.chats(data, sentAt) ?? this.agents(data, room, works);
   }
 
-  private chats(data: LiveData, sentAt: number | null): DenDoing | null {
-    const { transcript, requests, orchestratorId, newSince } = data;
+  private chats({ chat, requests }: LiveData, sentAt: number | null): DenDoing | null {
     // It is the person's turn: what it asked is on screen.
-    if (requests.some(({ inbox }) => inbox.sessionId === orchestratorId)) return null;
-    const root = transcript?.rootThreadId;
-    const turn = transcript && root ? activeTurn(transcript, root) : null;
+    if (requests.some(({ inbox }) => inbox.sessionId === chat.sessionId)) return null;
     const who = "chat";
-    if (!transcript || !root || !turn)
-      return sentAt === null
-        ? null
-        : { who, act: "think", label: "Thinking", detail: null, since: sentAt };
+    const running = runningTurn(chat.transcript);
+    if (!chat.transcript || !running) {
+      if (sentAt === null) return null;
+      return { who, act: "think", label: "Thinking", detail: null, since: sentAt };
+    }
+    const { turn, isFor } = running;
     const begunAt = Date.parse(turn.startedAt);
-    const { act, label } = nowDoing(latestFirst(transcript, root, turn.id));
+    const { act, label } = nowDoing(latestFirst(chat.transcript, turn));
     // Told, but busy: this comes after what it is doing now.
-    if (sentAt !== null && begunAt < sentAt - BEFORE_MS)
+    const isOther = isFor === "others" || isFor === "news";
+    if (sentAt !== null && (isOther || begunAt < sentAt - BEFORE_MS))
       return { who, act, label: "Finishing something else first", detail: label, since: sentAt };
-    // A turn from before belongs to what was left, not to the new project.
-    if (sentAt === null && newSince !== null && begunAt < newSince) return null;
-    return { who, act, label, detail: null, since: begunAt };
+    // One that nobody has said anything in yet is the one for what was just sent, or not for them.
+    const isTheirs = isFor === "person" || sentAt !== null;
+    return isTheirs ? { who, act, label, detail: null, since: begunAt } : null;
   }
 
-  private agents(data: LiveData, works: readonly DenWork[]): DenDoing | null {
-    const { atWork, scope, newSince, snapshot } = data;
-    const isHere = ({ project }: AtWork) => {
-      if (newSince !== null) return project.createdAt >= newSince;
-      return scope === null
+  private agents(data: LiveData, room: Room, works: readonly DenWork[]): DenDoing | null {
+    const { atWork, snapshot } = data;
+    if (room.isNew) return null;
+    const isHere = ({ project }: AtWork) =>
+      room.projectId === null
         ? snapshot.projects.some((p) => p.id === project.id)
-        : project.id === scope;
-    };
+        : project.id === room.projectId;
     const here = atWork.filter(isHere);
     const [one, ...others] = here;
     if (!one) return null;
@@ -98,7 +102,7 @@ export class Doing {
 
 function nameOf(one: AtWork, work: DenWork | undefined): string {
   if (work) return `${beingDone(work)} “${short(work.title)}”`;
-  if (one.isManager) return `The project manager of ${one.project.name} is on it`;
+  if (one.isManager) return "The project manager is catching up";
   return one.title ? `An agent is on “${short(one.title)}”` : "An agent is at work";
 }
 
@@ -109,11 +113,11 @@ const short = (title: string) => {
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The items of a turn, from its last one back. */
-function* latestFirst(state: TranscriptState, thread: string, turn: string): Generator<Item> {
-  const ids = state.threads[thread]?.itemIds ?? [];
+function* latestFirst(state: TranscriptState, turn: TurnState): Generator<Item> {
+  const ids = state.threads[turn.threadId]?.itemIds ?? [];
   for (let i = ids.length - 1; i >= 0; i--) {
     const entry = state.items[ids[i] ?? ""];
-    if (entry && entry.turnId !== turn) return;
+    if (entry && entry.turnId !== turn.id) return;
     if (entry) yield entry.item;
   }
 }

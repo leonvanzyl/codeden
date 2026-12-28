@@ -3,6 +3,7 @@ import { LITTLE_DOOR } from "../gl/hall-stations";
 import { LAMP_SHAPE, type Lamp } from "../gl/lamp";
 import { EXIT, HOUSE, HOUSE_BY_DAY, WHITE } from "./colours";
 import type { HallContext } from "./context";
+import { Entrance } from "./entrance";
 import { ease, flicker, mix, smooth, type Vec3 } from "./math";
 import { BULB_BELOW, CABLES, HALL } from "./plan";
 import type { Run } from "./timeline";
@@ -63,10 +64,12 @@ export class Power {
   private readonly exit: Glow;
   private readonly opening: Glow;
   private openingLamp: Lamp | null = null;
+  private readonly entrance: Entrance;
   private roof: (Lamp | null)[] = [];
   private breakers: Run[] = [];
 
   constructor(private readonly hall: HallContext) {
+    this.entrance = new Entrance(hall);
     const { glows } = hall.renderer;
     const [x, y, z] = LITTLE_DOOR_AT;
     // The exit lamp over the little door: the only light that is always on.
@@ -96,6 +99,7 @@ export class Power {
     this.opening.power = 0;
     lamps.remove(this.openingLamp);
     this.openingLamp = null;
+    this.entrance.reset();
     this.eyes = 1;
     const inhabited = factory === "software";
     this.setPeople(inhabited ? 1 : 0);
@@ -365,38 +369,15 @@ export class Power {
     this.hall.sound?.play("breaker", { at: [centre, 12, -14], weight: 0.6 });
   }
 
-  /**
-   * You come in: the light of your own door falls down the whole hall, narrows onto the far one,
-   * and is gone. Then your eyes get used to the dark.
-   */
+  /** You come in, and your eyes get used to the dark. */
   enter(): void {
-    const { timeline, renderer, reduced, layout } = this.hall;
-    if (reduced) return;
-    const at: Vec3 = [layout.view.x + 0.9, 7.2, layout.view.z + 12];
-    const [alongX, alongZ] = [centre - at[0], door - at[2]];
-    const length = Math.hypot(alongX, alongZ);
-    const lamp = renderer.lamps.add({
-      at,
-      colour: [0.9, 0.95, 1],
-      size: 1.2,
-      shape: LAMP_SHAPE.sheet,
-      width: 0.12,
-      direction: [-alongZ / length, 0, alongX / length],
-      haze: 0.045,
-      bounce: 0.04,
-      softness: 0.0016,
-    });
-    if (!lamp) return;
-    const close = (k: number) => {
-      lamp.width = 0.0022 + 0.115 * (1 - smooth(0.16, 1, k)) ** 1.5;
-      lamp.power = 21000 * smooth(0, 0.05, k) * smooth(1, 0.94, k);
-    };
-    timeline.run(2.9, close, { smooth: true, end: () => renderer.lamps.remove(lamp) });
+    if (this.hall.reduced) return;
+    this.entrance.open();
     const adapt = (k: number) => {
       this.eyes = smooth(0, 1, k);
       this.air();
     };
     adapt(0);
-    timeline.run(3.4, adapt, { delay: 0.7 });
+    this.hall.timeline.run(3.4, adapt, { delay: 0.7 });
   }
 }

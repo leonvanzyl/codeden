@@ -22,10 +22,12 @@ import "./reading.css";
  */
 export const mount: MountWorld = (host) => {
   const { root, engine } = host;
+  /** What has the page. */
+  let shown: string | null = null;
   const doing = new DoingCue(engine, {
     isStill: () => host.reduced,
     // What the agents do is what the page itself says, unless something else has the page.
-    isDue: ({ who }) => who === "chat" || parts?.root.dataset.page !== "sentence",
+    isDue: ({ who }) => who === "chat" || (shown !== null && shown !== "sentence"),
   });
   const parts = buildParts(host.controls, doing.element);
   root.append(parts.root);
@@ -86,10 +88,9 @@ export const mount: MountWorld = (host) => {
       },
       show: (page) => {
         voice.look();
+        shown = page.kind;
         doing.look();
-        const { answering } = voice;
-        const label = answering ? `Answer: ${answering.question}` : "Talk to the orchestrator";
-        if (parts.field.ariaLabel !== label) parts.field.ariaLabel = label;
+        labelField();
         reader.showBody(page.body ?? null);
         const isPast = page.kind === "past";
         if (parts.log.classList.contains("is-open") === isPast) return;
@@ -137,6 +138,13 @@ export const mount: MountWorld = (host) => {
     returned: () => director.talk.clear(),
     tell: say,
   });
+
+  /** Whom one writes to can change while the page says the same. */
+  function labelField(): void {
+    const { answering } = voice;
+    const label = answering ? `Answer: ${answering.question}` : `Write to ${engine.state.partner}`;
+    if (parts.field.ariaLabel !== label) parts.field.ariaLabel = label;
+  }
 
   const leaveDraft = () => voice.clear();
   /** The question that has taken the page from what was half written. */
@@ -341,6 +349,7 @@ export const mount: MountWorld = (host) => {
     engine.on("resumed", labelStop),
     engine.on("reset", labelStop),
     engine.subscribe(tell),
+    engine.subscribe(labelField),
     engine.subscribe(bringBack),
   );
   labelStop();
