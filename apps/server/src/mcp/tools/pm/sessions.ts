@@ -1,10 +1,12 @@
 import {
   ConflictDecision,
   FACTORY_HOLD_REASON_MAX,
+  forgeIssueUrl,
   localWorkUrl,
   messageFrom,
   type Project,
   ProviderId,
+  projectForge,
   ReasoningEffort,
   SessionStatus,
   StartedBy,
@@ -20,10 +22,10 @@ import { assertMayStartOnIssues, issuesNamed } from "./issue-trust";
 
 const ENDED = new Set(["completed", "failed", "stopped"]);
 
-const issueUrl = (project: Project, number: number) =>
-  project.kind === "github"
-    ? `https://github.com/${project.github.owner}/${project.github.repo}/issues/${number}`
-    : localWorkUrl(project.id, number);
+const issueUrl = (project: Project, number: number) => {
+  const forge = projectForge(project);
+  return forge ? forgeIssueUrl(forge, number) : localWorkUrl(project.id, number);
+};
 
 /** `list_sessions` (§8.4, always loaded): the project's agent sessions. */
 export const listSessions = defineTool({

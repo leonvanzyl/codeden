@@ -1,24 +1,27 @@
 import {
-  type GitHubRepo,
+  canonicalForgeBaseUrl,
+  type ForgeRepo,
   GithubIssue,
-  GithubPr,
+  type GithubPr,
   type GithubSyncStatus,
+  isForgeProject,
   type NewEvent,
   type Project,
+  projectForge,
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
-import { type GithubClient, GithubNotConnectedError, GithubRateLimitError } from "./client";
-import { diffIssue, diffPr, type RestIssue, toGithubIssue } from "./diff";
-import { fetchPullRequests, type GqlPullRequest, toGithubPr } from "./graphql";
+import type { ForgeAdapter } from "../forge/types";
+import { GithubNotConnectedError, GithubRateLimitError } from "./client";
+import { diffIssue, diffPr, isPullRequestIssue, type RestIssue, toGithubIssue } from "./diff";
 import { BODY_LIMIT, fillNewComments, unapplied } from "./issues";
 import type { GithubStore, SyncState } from "./store";
 
 export interface GithubSyncDeps {
-  client: GithubClient;
+  adapterFor: (repo: ForgeRepo) => ForgeAdapter;
   store: GithubStore;
   events: EventStore;
-  /** Projects to sync (only `github` projects that are not archived are used). */
+  /** Projects to sync (all active forge projects — GitHub and Gitea — are synced). */
   projects: () => Project[];
   /** Poll interval with no session PR open (default 60 s). */
   idleIntervalMs?: number;
@@ -44,12 +47,14 @@ const BASELINE_CLOSED_DAYS = 30;
 const PAGE_SIZE = 100;
 /** How far behind the cursor the incremental listing starts (late-listed issues). */
 const SINCE_OVERLAP_MS = 2 * 60_000;
+const GITEA_CONT_SINCE = "__gitea_since";
+const GITEA_CONT_PAGE = "__gitea_next_page";
+const GITEA_CONT_MAX = "__gitea_max_seen";
 
 /**
- * Polls GitHub for each GitHub project (§9): the issues listing with `If-None-Match` (a 304
- * costs nothing), then batched GraphQL for the PRs that changed or still have pending checks.
- * Differences become domain events, appended (with their projections) in one transaction. The
- * interval adapts: fast while a session's PR is open, slow otherwise, backing off on errors.
+ * Polls each forge project (GitHub or Gitea, §9): issues listings (with conditional `If-None-Match`
+ * where supported) and pull request details (batched GraphQL on GitHub, REST v1 on Gitea).
+ * Differences become domain events, appended (with their projections) in one transaction.
  */
 export class GithubSync {
   private timer: NodeJS.Timeout | undefined;
@@ -74,18 +79,17 @@ export class GithubSync {
   syncProject(projectId: string): Promise<void> {
     const inFlight = this.running.get(projectId);
     if (inFlight) return inFlight;
-    const project = this.githubProjects().find((p) => p.id === projectId);
-    if (project?.kind !== "github") return Promise.resolve();
-    const run = this.runSync(project.id, project.github).finally(() =>
-      this.running.delete(projectId),
-    );
+    const project = this.forgeProjects().find((p) => p.id === projectId);
+    const repo = project ? projectForge(project) : null;
+    if (!project || !repo) return Promise.resolve();
+    const run = this.runSync(project.id, repo).finally(() => this.running.delete(projectId));
     this.running.set(projectId, run);
     return run;
   }
 
   /**
    * Poll this project at the next scheduler tick (after creating a PR, merging, ...). A project
-   * that just became a GitHub project (or moved to another repository) is polled right away.
+   * that just connected to a forge (or moved to another repository) is polled right away.
    */
   soon(projectId: string, opts: { now?: boolean } = {}): void {
     const schedule = this.schedules.get(projectId);
@@ -108,7 +112,7 @@ export class GithubSync {
   private tick(): void {
     if (!this.timer) return; // stopped (the database may be closed)
     const now = this.now();
-    for (const project of this.githubProjects()) {
+    for (const project of this.forgeProjects()) {
       const schedule = this.schedule(project.id);
       if (now >= schedule.nextAt && !this.running.has(project.id)) {
         void this.syncProject(project.id).catch(() => undefined);
@@ -116,8 +120,8 @@ export class GithubSync {
     }
   }
 
-  private githubProjects(): Project[] {
-    return this.deps.projects().filter((p) => p.kind === "github" && p.archivedAt === null);
+  private forgeProjects(): Project[] {
+    return this.deps.projects().filter((p) => isForgeProject(p) && p.archivedAt === null);
   }
 
   private schedule(projectId: string): Schedule {
@@ -129,7 +133,7 @@ export class GithubSync {
     return schedule;
   }
 
-  private async runSync(projectId: string, repo: GitHubRepo): Promise<void> {
+  private async runSync(projectId: string, repo: ForgeRepo): Promise<void> {
     const schedule = this.schedule(projectId);
     const state = this.deps.store.syncState(projectId);
     // A reset (another repository) while this poll is in flight deletes the state it started
@@ -137,9 +141,10 @@ export class GithubSync {
     // with a baseline.
     const resetKey = this.resetKey(projectId);
     const stale = () => this.resetKey(projectId) !== resetKey;
+    const adapter = this.deps.adapterFor(repo);
     try {
-      if (!state.baselineAt) await this.baseline(projectId, repo, state, stale);
-      else await this.incremental(projectId, repo, state, schedule.ticks, stale);
+      if (!state.baselineAt) await this.baseline(adapter, projectId, repo, state, stale);
+      else await this.incremental(adapter, projectId, repo, state, schedule.ticks, stale);
       state.lastError = null;
       schedule.failures = 0;
       schedule.ticks++;
@@ -157,7 +162,7 @@ export class GithubSync {
       } else {
         const backoff = Math.min(this.idleMs() * 2 ** (schedule.failures - 1), MAX_BACKOFF_MS);
         schedule.nextAt = this.now() + backoff;
-        this.deps.log?.(`github sync ${repo.owner}/${repo.repo}: ${state.lastError}`);
+        this.deps.log?.(`forge sync ${repo.owner}/${repo.repo}: ${state.lastError}`);
       }
       throw error;
     } finally {
@@ -167,57 +172,70 @@ export class GithubSync {
   }
 
   /**
-   * What a `project.updated` resets the project's synced issues, PRs and cursors on (its GitHub
+   * What a `project.updated` resets the project's synced issues, PRs and cursors on (its forge
    * repository). A poll that read the project under another key is stale: it must neither
    * append nor save its cursor.
    */
   private resetKey(projectId: string): string | null {
     const project = this.deps.projects().find((p) => p.id === projectId);
     if (!project) return null;
-    return project.kind === "github"
-      ? `${project.github.owner}/${project.github.repo}`.toLowerCase()
+    const forge = projectForge(project);
+    return forge
+      ? `${forge.providerId.toLowerCase()}:${canonicalForgeBaseUrl(forge.baseUrl)}:${forge.owner.toLowerCase()}/${forge.repo.toLowerCase()}`
       : "";
   }
 
   /** First import: open issues and PRs plus recently closed ones, as one silent event. */
   private async baseline(
+    adapter: ForgeAdapter,
     projectId: string,
-    repo: GitHubRepo,
+    repo: ForgeRepo,
     state: SyncState,
     stale: () => boolean,
   ): Promise<void> {
     const listed: RestIssue[] = [];
-    await this.deps.client.run(async (octokit) => {
-      for (let page = 1; page <= BASELINE_OPEN_PAGES; page++) {
-        const res = await octokit.rest.issues.listForRepo({
-          owner: repo.owner,
-          repo: repo.repo,
-          state: "open",
-          per_page: 100,
-          page,
-        });
-        listed.push(...(res.data as RestIssue[]));
-        if (res.data.length < 100) break;
+    const perPage = repo.providerType === "gitea" ? 50 : PAGE_SIZE;
+    for (let page = 1; page <= BASELINE_OPEN_PAGES; page++) {
+      const res = await adapter.listIssuesPage(repo, { state: "open", page, perPage });
+      if (res.status === 200) {
+        listed.push(...res.data);
+        if (res.data.length < perPage) break;
+      } else {
+        break;
       }
-      const since = new Date(this.now() - BASELINE_CLOSED_DAYS * 86_400_000).toISOString();
-      const closed = await octokit.rest.issues.listForRepo({
-        owner: repo.owner,
-        repo: repo.repo,
+    }
+    const since = new Date(this.now() - BASELINE_CLOSED_DAYS * 86_400_000).toISOString();
+    const closedPages = repo.providerType === "gitea" ? BASELINE_OPEN_PAGES : 1;
+    for (let page = 1; page <= closedPages; page++) {
+      const closed = await adapter.listIssuesPage(repo, {
         state: "closed",
         sort: "updated",
         since,
-        per_page: 100,
+        page,
+        perPage,
       });
-      listed.push(...(closed.data as RestIssue[]));
-    });
-    const issues = listed.filter((i) => !i.pull_request).map((i) => this.issueOf(projectId, i));
-    const prNodes = await fetchPullRequests(
-      this.deps.client,
-      repo.owner,
-      repo.repo,
-      listed.filter((i) => i.pull_request).map((i) => i.number),
+      if (closed.status === 200) {
+        listed.push(...closed.data);
+        if (closed.data.length < perPage) break;
+      } else {
+        break;
+      }
+    }
+    const deduped = new Map<number, RestIssue>();
+    for (const item of listed) deduped.set(item.number, item);
+    const uniqueListed = [...deduped.values()];
+
+    const issues = uniqueListed
+      .filter((i) => !isPullRequestIssue(i))
+      .map((i) => this.issueOf(projectId, i));
+    const prNumbers = uniqueListed.filter((i) => isPullRequestIssue(i)).map((i) => i.number);
+    const fetchedPrs = await adapter.fetchPullRequests(
+      projectId,
+      repo,
+      prNumbers,
+      (headBranch, num) => this.resolveSessionId(projectId, headBranch, num, undefined),
     );
-    const prs = prNodes.map(({ node }) => this.prOf(projectId, node, undefined));
+    const prs = fetchedPrs.map(({ pr }) => pr);
     // The import itself is silent, but a PR that already belongs to a session (one started
     // on its head branch before the import) gets a `pr.updated`, so the session's PR link
     // and its review inbox item follow as they would for a PR opened later.
@@ -234,65 +252,96 @@ export class GithubSync {
       ...linked,
     ]);
     state.since = maxUpdated(listed, state.since);
-    // On GitHub's clock when possible: items created after this are new, not imported.
     state.baselineAt = state.since ?? new Date(this.now()).toISOString();
     state.etags = {};
   }
 
   private async incremental(
+    adapter: ForgeAdapter,
     projectId: string,
-    repo: GitHubRepo,
+    repo: ForgeRepo,
     state: SyncState,
     tick: number,
     stale: () => boolean,
   ): Promise<void> {
     const key = `issues?since=${state.since ?? ""}`;
+    const pageSize = repo.providerType === "gitea" ? 50 : PAGE_SIZE;
+    // GitHub honors `sort: "updated", direction: "asc"` so paging can stop once past `state.since`.
+    // Gitea sorts by creation time descending, so we exhaust pages in the `since` window and
+    // persist a continuation page/max-timestamp across polls if a burst exceeds `maxPages` so
+    // the cursor always makes bounded forward progress.
+    const orderedAsc = repo.providerType === "github";
+    const maxPages = 40;
+    const oldSince = state.since;
+    const resuming = !orderedAsc && state.etags[GITEA_CONT_SINCE] === (oldSince ?? "");
+    const startPage = resuming ? Math.max(1, Number(state.etags[GITEA_CONT_PAGE] ?? "1")) : 1;
+    const priorMax = resuming ? state.etags[GITEA_CONT_MAX] || oldSince : oldSince;
     const listed: RestIssue[] = [];
     let etag: string | null = null;
     let pages = 0;
+    let exhausted = true;
+    let nextPage = startPage;
     for (;;) {
-      const res = await this.deps.client.conditionalGet<RestIssue[]>(
-        "GET /repos/{owner}/{repo}/issues",
-        {
-          owner: repo.owner,
-          repo: repo.repo,
-          state: "all",
-          sort: "updated",
-          direction: "asc",
-          per_page: PAGE_SIZE,
-          ...(state.since ? { since: overlap(state.since) } : {}),
-          ...(pages > 0 ? { page: pages + 1 } : {}),
-        },
-        pages === 0 ? state.etags[key] : undefined,
-      );
+      const page = startPage + pages;
+      const res = await adapter.listIssuesPage(repo, {
+        state: "all",
+        sort: "updated",
+        direction: "asc",
+        perPage: pageSize,
+        ...(oldSince ? { since: overlap(oldSince) } : {}),
+        ...(page > 1 ? { page } : {}),
+        etag: page === 1 && !resuming ? state.etags[key] : undefined,
+      });
       if (res.status === 304) break;
       pages++;
       listed.push(...res.data);
-      if (pages === 1) etag = res.etag;
-      // A full page still inside the overlap window: page on until past the cursor, so it moves.
-      const last = res.data.at(-1);
-      if (res.data.length < PAGE_SIZE || !state.since || !last || last.updated_at > state.since)
+      if (page === 1) etag = res.etag;
+      if (res.data.length < pageSize) break;
+      if (orderedAsc) {
+        // A full page still inside the overlap window: page on until past the cursor, so it moves.
+        const last = res.data.at(-1);
+        if (!oldSince || !last || last.updated_at > oldSince) break;
+      } else if (pages >= maxPages) {
+        exhausted = false;
+        nextPage = page + 1;
         break;
+      }
     }
     const events: NewEvent[] = [];
     const changedPrs = new Set<number>();
+    // Stage cursor/continuation changes locally and commit to `state` only after PR/comment fetches
+    // and event append succeed, so a transient failure never advances past unpersisted items.
+    let nextSince = state.since;
+    let nextEtags = state.etags;
     if (pages > 0) {
-      for (const raw of listed) {
-        if (raw.pull_request) {
+      const byNumber = new Map<number, RestIssue>();
+      for (const raw of listed) byNumber.set(raw.number, raw);
+      for (const raw of byNumber.values()) {
+        if (isPullRequestIssue(raw)) {
           changedPrs.add(raw.number);
           continue;
         }
         const prev = this.deps.store.issue(projectId, raw.number);
         // The listing overlaps the cursor, so issues already seen come back: diffing them
-        // reports nothing when unchanged. Their content decides, not `updated_at`, which GitHub
-        // gives in whole seconds: a close in the same second as the stored row keeps its time.
+        // reports nothing when unchanged. Their content decides, not `updated_at`, which forges
+        // give in whole seconds: a close in the same second as the stored row keeps its time.
         const next = this.issueOf(projectId, raw);
         events.push(...diffIssue(prev, next, { importedBefore: state.baselineAt }));
       }
-      const since = maxUpdated(listed, state.since);
-      // Only the current cursor's single-page ETag is useful; a moved cursor starts fresh.
-      state.etags = since === state.since && pages === 1 && etag ? { [key]: etag } : {};
-      state.since = since;
+      const maxSeen = maxUpdated(listed, priorMax);
+      if (exhausted) {
+        // Only the current cursor's single-page ETag is useful; a moved cursor starts fresh.
+        nextEtags =
+          maxSeen === oldSince && startPage === 1 && pages === 1 && etag ? { [key]: etag } : {};
+        nextSince = maxSeen;
+      } else {
+        // Persist continuation progress so the next poll picks up at `nextPage` instead of stalling.
+        nextEtags = {
+          [GITEA_CONT_SINCE]: oldSince ?? "",
+          [GITEA_CONT_PAGE]: String(nextPage),
+          ...(maxSeen ? { [GITEA_CONT_MAX]: maxSeen } : {}),
+        };
+      }
     }
 
     const open = this.deps.store.prs(projectId, "open");
@@ -300,25 +349,50 @@ export class GithubSync {
     const sessionBranches = this.sessionBranches(projectId);
     for (const pr of open) {
       const unsettled = pr.checks.state === "pending" || pr.mergeable === "unknown";
-      // An unlinked PR whose head branch a session now works on is linked on this poll.
-      const linkable = pr.sessionId === null && sessionBranches.has(pr.headBranch);
+      // An unlinked same-repo PR whose head branch a session now works on is linked on this poll.
+      const linkable =
+        pr.sessionId === null && !pr.headCrossRepository && sessionBranches.has(pr.headBranch);
       if (unsettled || linkable || pr.sessionId !== null || tick % 4 === 0) refresh.add(pr.number);
     }
     if (refresh.size > 0) {
-      const fetched = await fetchPullRequests(this.deps.client, repo.owner, repo.repo, [
-        ...refresh,
-      ]);
-      for (const { node, viewer } of fetched) {
-        const prev = this.deps.store.pr(projectId, node.number);
-        const next = this.prOf(projectId, node, prev);
+      const fetched = await adapter.fetchPullRequests(
+        projectId,
+        repo,
+        [...refresh],
+        (headBranch, number) =>
+          this.resolveSessionId(
+            projectId,
+            headBranch,
+            number,
+            this.deps.store.pr(projectId, number),
+          ),
+      );
+      const fetchedNumbers = new Set(fetched.map(({ pr }) => pr.number));
+      for (const { pr: next, viewer } of fetched) {
+        const prev = this.deps.store.pr(projectId, next.number);
         events.push(...diffPr(prev, next, { importedBefore: state.baselineAt, viewer }));
       }
+      // An open PR we explicitly refreshed that the forge says no longer exists (404 / deleted)
+      // must not stay stuck open in the projection forever.
+      const nowIso = new Date(this.now()).toISOString();
+      for (const prev of open) {
+        if (!refresh.has(prev.number) || fetchedNumbers.has(prev.number)) continue;
+        const closed: GithubPr = {
+          ...prev,
+          state: "closed",
+          closedAt: prev.closedAt ?? nowIso,
+          updatedAt: nowIso,
+        };
+        events.push(...diffPr(prev, closed, { importedBefore: state.baselineAt }));
+      }
     }
-    await fillNewComments(this.deps, repo, events);
+    await fillNewComments({ adapter, store: this.deps.store, log: this.deps.log }, repo, events);
     const fresh = unapplied(this.deps.store, events);
     // No await between the check and the append: a repository change can't slip in between.
     if (stale()) return;
     if (fresh.length > 0) this.deps.events.append(fresh);
+    state.since = nextSince;
+    state.etags = nextEtags;
   }
 
   private issueOf(projectId: string, raw: RestIssue): GithubIssue {
@@ -327,17 +401,19 @@ export class GithubSync {
     return GithubIssue.parse(issue);
   }
 
-  /** Map a PR and link it to its session: kept from before, or the session on its branch. */
-  private prOf(projectId: string, node: GqlPullRequest, prev: GithubPr | undefined): GithubPr {
-    let sessionId = prev?.sessionId ?? null;
-    if (!sessionId) {
-      const owner = this.deps.store
-        .projectSessions(projectId)
-        .filter((s) => s.branch === node.headRefName || s.pr?.number === node.number)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-      sessionId = owner?.id ?? null;
-    }
-    return GithubPr.parse(toGithubPr(projectId, node, sessionId));
+  /** Link a PR to its owning session: kept from before, or the session on its head branch. */
+  private resolveSessionId(
+    projectId: string,
+    headBranch: string,
+    number: number,
+    prev: { sessionId: string | null } | undefined,
+  ): string | null {
+    if (prev?.sessionId) return prev.sessionId;
+    const owner = this.deps.store
+      .projectSessions(projectId)
+      .filter((s) => (headBranch !== "" && s.branch === headBranch) || s.pr?.number === number)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    return owner?.id ?? null;
   }
 
   /** Branches of the project's sessions (to link PRs opened on them). */
@@ -349,13 +425,13 @@ export class GithubSync {
   }
 
   /**
-   * True when an open, unlinked PR's head branch is `branch`: a session just started on it
-   * and the next poll should link them.
+   * True when an open, unlinked same-repo PR's head branch is `branch`: a session just started
+   * on it and the next poll should link them.
    */
   hasUnlinkedPr(projectId: string, branch: string): boolean {
     return this.deps.store
       .prs(projectId, "open")
-      .some((pr) => pr.sessionId === null && pr.headBranch === branch);
+      .some((pr) => pr.sessionId === null && !pr.headCrossRepository && pr.headBranch === branch);
   }
 
   private hasActiveSessionPr(projectId: string): boolean {
@@ -376,7 +452,7 @@ export class GithubSync {
 }
 
 /**
- * The `since` to query with: the cursor minus a safety margin. GitHub's listing can return an
+ * The `since` to query with: the cursor minus a safety margin. Forge listings can return an
  * issue later than issues updated after it, so a cursor taken as-is would skip it forever.
  */
 function overlap(since: string): string {

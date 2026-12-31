@@ -57,6 +57,8 @@ export function projectToRow(p: Project): ProjectRow {
     pinned: p.pinned,
     sortOrder: p.sortOrder,
     github: p.kind === "github" ? p.github : null,
+    forge: p.kind === "gitea" ? p.forge : p.kind === "github" ? (p.forge ?? null) : null,
+    forgeMode: p.forgeMode ?? null,
     pendingGithub: p.kind === "local" ? (p.pendingGithub ?? null) : null,
     remoteWarning: p.remoteWarning ?? null,
     createdAt: p.createdAt,
@@ -66,13 +68,24 @@ export function projectToRow(p: Project): ProjectRow {
 }
 
 export function rowToProject(r: ProjectRow): Project {
-  const { github, pendingGithub, factoryLimits, remoteWarning, executionBackend, ...rest } = r;
+  const {
+    github,
+    forge,
+    forgeMode,
+    pendingGithub,
+    factoryLimits,
+    remoteWarning,
+    executionBackend,
+    ...rest
+  } = r;
   return Project.parse({
     ...rest,
     execution: { backend: executionBackend },
     factoryLimits: factoryLimits ?? undefined,
-    ...(r.kind === "github" ? { github } : {}),
+    ...(r.kind === "github" ? { github, ...(forge ? { forge } : {}) } : {}),
+    ...(r.kind === "gitea" ? { forge } : {}),
     ...(r.kind === "local" && pendingGithub ? { pendingGithub } : {}),
+    ...(forgeMode ? { forgeMode } : {}),
     ...(remoteWarning ? { remoteWarning } : {}),
   });
 }

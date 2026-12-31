@@ -1,4 +1,4 @@
-import type { AutomationTemplate } from "@codeden/contracts";
+import { type AutomationTemplate, isForgeProject } from "@codeden/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Check, FileCode2, GitBranch, Pencil, Plus, Sparkles } from "lucide-react";
@@ -137,7 +137,7 @@ export function TemplatesGallery({ projectId }: { projectId: string }) {
     },
     onError: (e) => toast.error("Couldn't enable the starter set", { description: e.message }),
   });
-  const isGithub = project?.kind === "github";
+  const isGithub = Boolean(project && isForgeProject(project));
 
   return (
     <div className="space-y-5">

@@ -12,6 +12,7 @@ import { ArchivedSessionsList } from "@/components/project/lists";
 import { NextRuns } from "@/components/project/next-runs";
 import { ProjectExecution } from "@/components/project/project-execution";
 import { ProjectHeader } from "@/components/project/project-header";
+import { ProjectRepoProvider } from "@/components/project/project-repo-provider";
 import { ProjectSettings } from "@/components/project/project-settings";
 import { SessionGroups } from "@/components/project/session-list";
 import { Button } from "@/components/ui/button";
@@ -149,6 +150,7 @@ export function ProjectPage({
         <Body className="max-w-3xl space-y-8">
           <ProjectMode key={project.id} project={project} />
           <ProjectSettings project={project} />
+          <ProjectRepoProvider project={project} />
           <ProjectExecution project={project} />
         </Body>
       ) : (

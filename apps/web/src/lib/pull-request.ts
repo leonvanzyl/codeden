@@ -1,4 +1,10 @@
-import type { GitHubPrRef, Project, QueuedMessage, Session } from "@codeden/contracts";
+import {
+  type GitHubPrRef,
+  isForgeProject,
+  type Project,
+  type QueuedMessage,
+  type Session,
+} from "@codeden/contracts";
 import type { TranscriptState } from "./transcript/reducer";
 
 /**
@@ -29,7 +35,7 @@ export function canAskForPullRequest(
   project: Project | null | undefined,
   pr: GitHubPrRef | null | undefined = session?.pr,
 ): boolean {
-  if (!session || project?.kind !== "github") return false;
+  if (!session || !project || !isForgeProject(project)) return false;
   if (session.role !== "agent" || session.startedBy.kind !== "user") return false;
   if (session.autonomy === "read_only" || session.archivedAt) return false;
   if (!session.worktreePath || !session.branch || session.branch === session.baseBranch) {

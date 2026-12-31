@@ -241,6 +241,7 @@ export const CODEDEN_CREDENTIAL_FILES = [
   "install-token",
   "runner/runner.json",
   "remote-access.json",
+  "secrets.json",
 ] as const;
 
 /**

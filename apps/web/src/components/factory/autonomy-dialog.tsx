@@ -2,6 +2,7 @@ import {
   type AutonomyMode,
   isFactoryMode,
   type Project,
+  projectForge,
   ROOT_VISION_FILE,
 } from "@codeden/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -117,7 +118,8 @@ export function AutonomyDialog({
 
   const asked = useAskedMode(project.id);
   const factory = isFactoryMode(mode);
-  const git = project.kind === "github" || project.isGitRepo;
+  const forge = projectForge(project);
+  const git = forge !== null || project.isGitRepo;
   const visionOk = vision.data?.exists ?? false;
   const budgetOk = hasBudget(limits);
   const ready = !factory || (git && visionOk && budgetOk);
@@ -185,8 +187,8 @@ export function AutonomyDialog({
                 <Requirement ok={git}>
                   Git{" "}
                   <span className="text-muted-foreground">
-                    {project.kind === "github"
-                      ? `(${project.github.owner}/${project.github.repo} on GitHub)`
+                    {forge
+                      ? `(${forge.owner}/${forge.repo} on ${forge.providerType === "gitea" ? "Gitea" : "GitHub"})`
                       : git
                         ? "(a repository on this computer)"
                         : "(this folder isn't a git repository yet)"}

@@ -19,7 +19,7 @@ You are running the scheduled **dependency update** of {{project.name}} ({{date}
 ## 1. Inventory
 - Identify the package managers in use (lockfiles: `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `uv.lock`, `poetry.lock`, `Cargo.lock`, `go.sum`, ...). Use the project's own manager and version; never switch managers or regenerate a lockfile from scratch.
 - List outdated dependencies (`pnpm outdated -r`, `npm outdated`, `uv pip list --outdated`, `cargo outdated`, `go list -u -m all`, whichever applies).
-- If on GitHub, check open pull requests (`gh pr list --search "deps"`) and skip packages another PR already updates.
+- If the project has a connected repository provider (GitHub or Gitea), check open pull requests with `list_pull_requests` and skip packages another PR already updates.
 - Call `report_progress` with the counts of patch, minor and major updates available.
 
 ## 2. Update in safe batches
@@ -30,7 +30,7 @@ You are running the scheduled **dependency update** of {{project.name}} ({{date}
 
 ## 3. Deliver
 - Open one pull request with `create_pull_request` titled `chore(deps): weekly dependency updates`. The body has a table of package, from, to, and type (patch/minor/security), the commands you ran and their results, and a "Not updated" section with the reason for each skipped package. Attach the test output with `attach_evidence`.
-- For each major update worth doing and each package that broke the tests, open (or update, if one exists) a GitHub issue with `gh issue create` labelled `dependencies`, containing the breaking changes, the affected files and a suggested migration plan.
+- For each major update worth doing and each package that broke the tests, open (or update, if one exists) an issue with `create_issue` labelled `dependencies`, containing the breaking changes, the affected files and a suggested migration plan.
 - If nothing is outdated, do not open a PR.
 
 ## 4. Finish

@@ -1,14 +1,15 @@
 import { z } from "zod";
-import type { AppServices } from "../../../services/container";
-import { defineTool, type ToolAvailabilityContext } from "../../define";
+import { markAgentCreatedIssueBody } from "../../../services/github/issues";
+import { defineTool } from "../../define";
 import { inTrackedProject } from "../github/available";
 import { trackedProject } from "../shared/helpers";
 
-/** `list_issues` (§8.3). */
+/** `list_issues` (§8.3, §9). */
 export const listIssues = defineTool({
   name: "list_issues",
-  description: "List this project's issues (open by default), optionally by label.",
-  roles: ["pm"],
+  description:
+    "List this project's issues (open by default), optionally filtered by label. Works on GitHub, Gitea, and local factories.",
+  roles: ["pm", "agent"],
   scope: "project",
   isAvailable: inTrackedProject,
   input: z.object({
@@ -25,21 +26,14 @@ export const listIssues = defineTool({
   },
 });
 
-/** Agents read issues with `gh`, except where CodeDen keeps them (§9, Local projects). */
-function readableHere(services: AppServices, caller?: ToolAvailabilityContext): boolean {
-  if (!inTrackedProject(services, caller)) return false;
-  if (!caller?.sessionId || !caller.projectId) return true;
-  if (services.projects.get(caller.projectId).kind === "local") return true;
-  return services.sessionRepo.find(caller.sessionId)?.session.role !== "agent";
-}
-
-/** `get_issue` (§8.3). */
+/** `get_issue` (§8.3, §9). */
 export const getIssue = defineTool({
   name: "get_issue",
-  description: "One issue of this project with its body and comments.",
+  description:
+    "Read one issue of this project with its body and recent comments. Works on GitHub, Gitea, and local factories.",
   roles: ["pm", "agent"],
   scope: "project",
-  isAvailable: readableHere,
+  isAvailable: inTrackedProject,
   input: z.object({ number: z.int().positive() }),
   handler: async ({ number }, { services, projectId }) =>
     services.orchestration.github.getIssue(trackedProject(services, projectId), number),
@@ -65,12 +59,12 @@ export const triageIssue = defineTool({
     services.orchestration.github.triageIssue(trackedProject(services, projectId), number, triage),
 });
 
-/** `create_issue` (§8.3). */
+/** `create_issue` (§8.3, §9). */
 export const createIssue = defineTool({
   name: "create_issue",
   description:
-    "Create an issue in this project, on GitHub or, without a repository there, in CodeDen (for planned work: include a work key and acceptance criteria in the body).",
-  roles: ["pm"],
+    "Create an issue in this project (on GitHub, Gitea, or locally in CodeDen; include a work key and acceptance criteria in the body when planning work).",
+  roles: ["pm", "agent"],
   scope: "project",
   isAvailable: inTrackedProject,
   input: z.object({
@@ -84,11 +78,13 @@ export const createIssue = defineTool({
         "Set to true when this issue is what the user asked for in the message you are working on, so CodeDen can show it as their request. Leave it out for anything you noticed or decided yourself.",
       ),
   }),
-  handler: async ({ requested, ...issue }, { services, projectId, caller, sessionId }) => {
+  handler: async ({ requested, ...issue }, { services, projectId, caller, sessionId, role }) => {
     const { github, requests } = services.orchestration;
-    // Read before GitHub is asked: the turn may end, or get another message, meanwhile.
+    // Read before the forge is asked: the turn may end, or get another message, meanwhile.
     const askedFor = requested ? requests.behind({ caller, sessionId }) : null;
-    const created = await github.createIssue(trackedProject(services, projectId), issue);
+    const payload =
+      role === "agent" ? { ...issue, body: markAgentCreatedIssueBody(issue.body) } : issue;
+    const created = await github.createIssue(trackedProject(services, projectId), payload);
     if (askedFor) requests.record(projectId, created.number, askedFor);
     return created;
   },

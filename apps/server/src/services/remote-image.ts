@@ -17,6 +17,8 @@ export interface RemoteImage {
 export interface RemoteImageOptions {
   /** The downloader (tests script it); `publicFetch` otherwise. */
   fetch?: typeof fetch;
+  /** Optional auth lookup for images hosted on a user-configured Gitea instance (§9). */
+  forgeAuth?: (url: string) => Promise<{ baseUrl: string; token: string | null } | null>;
   maxBytes?: number;
   timeoutMs?: number;
 }
@@ -47,8 +49,16 @@ export async function fetchRemoteImage(
   url: string,
   opts: RemoteImageOptions = {},
 ): Promise<RemoteImage> {
-  const doFetch = opts.fetch ?? publicFetch;
   const signal = AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS);
+  const forge = opts.forgeAuth ? await opts.forgeAuth(url) : null;
+  if (forge) {
+    return fetchForgeImage(url, forge, {
+      fetch: opts.fetch ?? fetch,
+      maxBytes: opts.maxBytes ?? MAX_BYTES,
+      signal,
+    });
+  }
+  const doFetch = opts.fetch ?? publicFetch;
   let target = secureTarget(url);
   for (let redirects = 0; ; redirects++) {
     let res: Response;
@@ -126,4 +136,67 @@ async function readImage(res: Response, maxBytes: number): Promise<RemoteImage> 
     throw failed("The image download was cut off");
   }
   return { contentType, body: Buffer.concat(chunks) };
+}
+
+function isWithinForgeBase(candidate: URL, base: URL): boolean {
+  if (candidate.origin.toLowerCase() !== base.origin.toLowerCase()) return false;
+  const basePath = base.pathname.replace(/\/+$/, "");
+  if (!basePath) return true;
+  return candidate.pathname === basePath || candidate.pathname.startsWith(`${basePath}/`);
+}
+
+/**
+ * Fetch an evidence image hosted on a user-configured Gitea provider (which may live on localhost
+ * or a private LAN). Never follows redirects outside the provider's exact origin + subpath,
+ * rejects embedded credentials, and never sends the token anywhere else.
+ */
+async function fetchForgeImage(
+  url: string,
+  forge: { baseUrl: string; token: string | null },
+  opts: { fetch: typeof fetch; maxBytes: number; signal: AbortSignal },
+): Promise<RemoteImage> {
+  let target: URL;
+  let base: URL;
+  try {
+    target = new URL(url);
+    base = new URL(forge.baseUrl);
+  } catch {
+    throw new ServiceError(400, "bad_url", "Not a valid URL");
+  }
+  if (target.username || target.password) {
+    throw new ServiceError(400, "bad_url", "URLs with credentials are refused");
+  }
+  if (!isWithinForgeBase(target, base)) {
+    throw new ServiceError(
+      403,
+      "address_blocked",
+      `${target.host} does not match the configured provider`,
+    );
+  }
+  const headers: Record<string, string> = { accept: "image/*", "user-agent": "CodeDen" };
+  if (forge.token) headers.authorization = `token ${forge.token}`;
+  for (let redirects = 0; ; redirects++) {
+    let res: Response;
+    try {
+      res = await opts.fetch(target, { redirect: "manual", headers, signal: opts.signal });
+    } catch {
+      throw failed(opts.signal.aborted ? "The image timed out" : `Couldn't reach ${target.host}`);
+    }
+    const location = res.headers.get("location");
+    if (res.status >= 300 && res.status < 400 && location) {
+      await res.body?.cancel();
+      if (redirects >= MAX_REDIRECTS) throw failed("The image redirected too many times");
+      const next = new URL(location, target);
+      if (next.username || next.password || !isWithinForgeBase(next, base)) {
+        throw new ServiceError(
+          403,
+          "address_blocked",
+          "Redirect outside configured provider blocked",
+        );
+      }
+      target = next;
+      continue;
+    }
+    return readImage(res, opts.maxBytes);
+  }
 }

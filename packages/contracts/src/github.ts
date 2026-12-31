@@ -1,26 +1,32 @@
 import { z } from "zod";
 import { GitHubIssueRef, GitHubPrRef, Id, Timestamp } from "./common";
+import { ForgeProviderId, ForgeTokenSource, ForgeType } from "./forge";
 
 /**
- * GitHub issue and pull request flow (§9): projections synced from GitHub, the events the
- * sync emits, and the HTTP shapes of `/api/projects/:id/github/*`, `/api/prs/:id` (and its
+ * Forge issue and pull request flow (§9): projections synced from GitHub or Gitea, the events
+ * the sync emits, and the HTTP shapes of `/api/projects/:id/github/*`, `/api/prs/:id` (and its
  * `/diff`) and `/api/sessions/:id/github`. Local-only projects never have any of this.
  */
 
 // ---------------------------------------------------------------- connection
 
-/** Where the GitHub token came from: `gh auth token` at runtime, or the OS keychain. */
-export const GithubTokenSource = z.enum(["gh", "keychain"]);
-export type GithubTokenSource = z.infer<typeof GithubTokenSource>;
+/** Where a forge token came from: `gh`/`tea` CLI, OS keychain, or environment. */
+export const GithubTokenSource = ForgeTokenSource;
+export type GithubTokenSource = ForgeTokenSource;
 
-/** Whether CodeDen can reach GitHub. The token itself never leaves the server. */
+/** Whether CodeDen can reach the forge. The token itself never leaves the server. */
 export const GithubConnection = z.object({
   connected: z.boolean(),
   source: GithubTokenSource.nullable(),
   /** The authenticated user, once known. */
   login: z.string().nullable(),
-  /** Why it is not connected, e.g. "Run `gh auth login`". */
+  /** Why it is not connected, e.g. "Run `gh auth login`" or "Add a Gitea token in Settings". */
   message: z.string().nullable(),
+  /** Which configured repo provider this connection belongs to (defaults to `"github"`). */
+  providerId: ForgeProviderId.optional(),
+  providerType: ForgeType.optional(),
+  providerName: z.string().optional(),
+  baseUrl: z.string().optional(),
 });
 export type GithubConnection = z.infer<typeof GithubConnection>;
 
@@ -143,6 +149,8 @@ export const GithubPr = z.object({
   url: z.url(),
   author: z.string().nullable(),
   headBranch: z.string(),
+  /** True when the PR's head branch lives in a fork rather than the base repository. */
+  headCrossRepository: z.boolean().optional(),
   baseBranch: z.string(),
   headSha: z.string().nullable(),
   checks: GithubChecksSummary,

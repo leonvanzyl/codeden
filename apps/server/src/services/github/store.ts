@@ -3,6 +3,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { rowToSession } from "../../db/rows";
 import { githubIssues, githubPrs, githubSyncState, sessions } from "../../db/schema";
+import { isPullRequestUrl } from "./diff";
 import { rowToIssue, rowToPr } from "./rows";
 
 export type IssueStateFilter = "open" | "closed" | "all";
@@ -34,7 +35,9 @@ export class GithubStore {
       .limit(limit)
       .all();
     const bySession = this.sessionsByIssue(projectId);
-    return rows.map((r) => rowToIssue(r, bySession.get(r.number) ?? []));
+    return rows
+      .filter((r) => !isPullRequestUrl(r.url))
+      .map((r) => rowToIssue(r, bySession.get(r.number) ?? []));
   }
 
   issue(projectId: string, number: number): GithubIssue | undefined {
@@ -43,7 +46,8 @@ export class GithubStore {
       .from(githubIssues)
       .where(and(eq(githubIssues.projectId, projectId), eq(githubIssues.number, number)))
       .get();
-    return row ? rowToIssue(row, this.sessionsByIssue(projectId).get(number) ?? []) : undefined;
+    if (!row || isPullRequestUrl(row.url)) return undefined;
+    return rowToIssue(row, this.sessionsByIssue(projectId).get(number) ?? []);
   }
 
   /** `open` includes drafts; `closed` includes merged PRs. */

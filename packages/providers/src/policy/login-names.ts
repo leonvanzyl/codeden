@@ -15,6 +15,7 @@
  * - Cursor CLI: `auth.json` in a `cursor` config folder, and any credential-like name in
  *   `.cursor` (its file credential store has no documented name).
  * - GitHub CLI: `hosts.yml` in `gh` or `GitHub CLI`.
+ * - Gitea CLI (`tea`): `config.yml` in `tea`.
  */
 
 /** Names that are a login wherever they are. Compared lowercased. */
@@ -33,6 +34,7 @@ const IN_FOLDER: Record<string, RegExp> = {
   cursor: /^auth\.json$/,
   gh: /^hosts\.ya?ml$/,
   "github cli": /^hosts\.ya?ml$/,
+  tea: /^config\.ya?ml$/,
 };
 
 /**

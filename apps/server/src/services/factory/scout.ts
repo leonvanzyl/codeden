@@ -3,6 +3,7 @@ import {
   type FactoryLoop,
   type FactoryWip,
   type Project,
+  projectForge,
   SCOUT_UNAVAILABLE,
   type ScoutRound,
   type ScoutState,
@@ -433,9 +434,7 @@ function releaseRound(round: ScoutRound, now: Date): ScoutRound {
 }
 
 export function defaultBranch(project: Project): string {
-  return project.kind === "github"
-    ? project.github.defaultBranch
-    : (project.defaultBranch ?? "main");
+  return projectForge(project)?.defaultBranch ?? project.defaultBranch ?? "main";
 }
 
 /** An area reviewer's brief for this round, in this project. */

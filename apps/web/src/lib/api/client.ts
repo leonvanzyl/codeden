@@ -90,6 +90,7 @@ import type {
   GithubApi,
   ImagesApi,
   OrchestrationApi,
+  RepoProvidersApi,
   SecretsApi,
   VoiceApi,
 } from "./feature-apis";
@@ -397,7 +398,8 @@ export interface CodeDenClient {
   readonly images: ImagesApi;
   readonly voice: VoiceApi;
 
-  // Orchestration (§8) and GitHub (§9).
+  // Orchestration (§8) and repository providers (§9: GitHub and Gitea).
   readonly orchestration: OrchestrationApi;
   readonly github: GithubApi;
+  readonly repoProviders: RepoProvidersApi;
 }

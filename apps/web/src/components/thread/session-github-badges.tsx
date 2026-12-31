@@ -1,4 +1,4 @@
-import type { Session } from "@codeden/contracts";
+import { isForgeProject, type Session } from "@codeden/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { IssueBadge, PrBadge } from "@/components/common/bits";
 import { ChecksBadge } from "@/components/github/github-bits";
@@ -21,7 +21,7 @@ export function SessionGithubBadges({
   const client = useClient();
   const project = useProject(session.projectId);
   const openTab = useLayoutStore((s) => s.openRightTab);
-  const enabled = project?.kind === "github" && session.role === "agent";
+  const enabled = Boolean(project && isForgeProject(project) && session.role === "agent");
   const { data } = useQuery({
     queryKey: ["github", "session", session.id],
     queryFn: () => client.github.session(session.id),

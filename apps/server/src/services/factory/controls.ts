@@ -32,7 +32,7 @@ export function assertCanEnter(
   const blocked = opts.wasFactory ? null : ctx.github.blockedBy?.(project.id);
   if (blocked) {
     const why = `${blocked.charAt(0).toUpperCase()}${blocked.slice(1)}`;
-    throw conflict(`${why}. Update Git, or connect the project to GitHub.`, "git_too_old");
+    throw conflict(`${why}. Update Git, or connect the project to GitHub or Gitea.`, "git_too_old");
   }
   if (!readVision(project).exists) {
     throw conflict(

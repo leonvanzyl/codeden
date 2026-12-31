@@ -4,7 +4,9 @@ import {
   type FactorySetupStep,
   type GithubConnection,
   isFactoryMode,
+  isForgeProject,
   type Project,
+  projectForge,
   type VisionResponse,
 } from "@codeden/contracts";
 import type { Exec } from "../exec";
@@ -20,7 +22,8 @@ import { type GitFacts, isCommitted, readGit, uncommittedFiles } from "./setup-g
 export interface SetupStateDeps {
   exec: Exec;
   redetector: Pick<ProjectRedetector, "refresh">;
-  github: Pick<GithubService, "auth" | "connection">;
+  github: Pick<GithubService, "auth" | "connection"> &
+    Partial<Pick<GithubService, "connectionForProject">>;
   factory: Pick<FactoryService, "vision">;
   /** Whether the repository `origin` points at has the project's commits. */
   isFilled: (project: Project, branch: string | null) => Promise<boolean>;
@@ -49,7 +52,9 @@ export async function readState(
   const { project } = await deps.redetector.refresh(projectId);
   const [git, github, devServer] = await Promise.all([
     readGit(deps.exec, project.path),
-    freshConnection(deps.github),
+    project.kind === "gitea" && deps.github.connectionForProject
+      ? deps.github.connectionForProject(projectId)
+      : freshConnection(deps.github),
     devServerOf(project.path),
   ]);
   const vision = deps.factory.vision(projectId);
@@ -60,11 +65,11 @@ export async function readState(
   // An `origin` that never got the project's commits is a repository still to be filled.
   const connected =
     git.isRepo &&
-    project.kind === "github" &&
-    // GitHub can't be asked while nobody is signed in; the repository is what it was then.
+    isForgeProject(project) &&
+    // The forge can't be asked while nobody is signed in; the repository is what it was then.
     (await deps.isFilled(project, git.branch).catch(() => true));
-  // GitHub is only waited for where the person chose it: the project is there, or on its way.
-  const onGithub = project.kind === "github" || deps.started.find(projectId) !== null;
+  // The forge is only waited for where the person chose it: the project is there, or on its way.
+  const onGithub = isForgeProject(project) || deps.started.find(projectId) !== null;
   const missing = missingSteps({ project, onGithub, connected, git, github, vision, committed });
   return {
     projectId,
@@ -97,9 +102,11 @@ export async function readState(
   };
 }
 
-/** `owner/name` of a project on GitHub, or of the repository its local work moves to. */
+/** `owner/name` of a forge project (GitHub or Gitea), or of the repository its local work moves to. */
 export const repositoryOf = (project: Project): string | null => {
-  const at = project.kind === "github" ? project.github : project.pendingGithub;
+  const forge = projectForge(project);
+  if (forge) return `${forge.owner}/${forge.repo}`;
+  const at = project.kind === "local" ? project.pendingGithub : undefined;
   return at ? `${at.owner}/${at.repo}` : null;
 };
 

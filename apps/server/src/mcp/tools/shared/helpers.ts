@@ -21,7 +21,7 @@ export function trackedProject(services: AppServices, projectId: string): Projec
   const project = projectFor(services, projectId);
   if (!tracksWork(project)) {
     throw new ToolError(
-      `${project.name} has no issues or pull requests: it isn't on GitHub, and it isn't a factory.`,
+      `${project.name} has no issues or pull requests: it has no connected repo provider and isn't a factory.`,
     );
   }
   return project;

@@ -1,5 +1,10 @@
 import { existsSync } from "node:fs";
-import { type Project, type Session, STT_CONTEXT_MAX_CHARS } from "@codeden/contracts";
+import {
+  type Project,
+  projectForge,
+  type Session,
+  STT_CONTEXT_MAX_CHARS,
+} from "@codeden/contracts";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { Db } from "../../../db/client";
 import { items } from "../../../db/schema";
@@ -127,7 +132,7 @@ export class DictationHints {
     const local = dir && existsSync(dir) ? projectVocabulary(dir) : null;
     const recent = session ? sessionTerms(this.recentMessages(session.id)) : [];
     const names = [
-      project?.kind === "github" ? project.github.repo : null,
+      project ? (projectForge(project)?.repo ?? null) : null,
       project?.name ?? null,
     ].filter((n): n is string => Boolean(n));
     return [

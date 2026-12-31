@@ -131,7 +131,12 @@ const GROUPS: { label: string; sections: Section[] }[] = [
   {
     label: "Connections",
     sections: [
-      { id: "github", label: "GitHub", icon: GitPullRequest, render: () => <GithubSettings /> },
+      {
+        id: "github",
+        label: "Repo providers",
+        icon: GitPullRequest,
+        render: () => <GithubSettings />,
+      },
       {
         id: "network",
         label: "Network access",

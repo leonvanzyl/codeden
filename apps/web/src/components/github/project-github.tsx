@@ -1,4 +1,4 @@
-import type { GithubIssue, GithubPr, Project } from "@codeden/contracts";
+import { type GithubIssue, type GithubPr, isForgeProject, type Project } from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, CircleDot, MessageSquare, RefreshCw } from "lucide-react";
@@ -107,7 +107,7 @@ export function ProjectGithub({ project }: { project: Project }) {
   const queryClient = useQueryClient();
   const [state, setState] = useState<GithubState>("open");
   const [openPr, setOpenPr] = useState<GithubPr | null>(null);
-  const github = project.kind === "github";
+  const github = isForgeProject(project);
   const prs = useQuery({
     queryKey: ["github", "prs", project.id, state],
     queryFn: () => client.github.prs(project.id, state),

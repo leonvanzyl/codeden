@@ -25,8 +25,20 @@ const TOPIC_GLOBS: Record<string, string[]> = {
   billing: ["**/billing/**", "**/*billing*.*"],
   "data migrations": ["**/migrations/**", "**/*migration*.*"],
   migrations: ["**/migrations/**", "**/*migration*.*"],
-  infrastructure: ["**/infra/**", "**/terraform/**", "**/*.tf", ".github/workflows/**"],
-  infra: ["**/infra/**", "**/terraform/**", "**/*.tf", ".github/workflows/**"],
+  infrastructure: [
+    "**/infra/**",
+    "**/terraform/**",
+    "**/*.tf",
+    ".github/workflows/**",
+    ".gitea/workflows/**",
+  ],
+  infra: [
+    "**/infra/**",
+    "**/terraform/**",
+    "**/*.tf",
+    ".github/workflows/**",
+    ".gitea/workflows/**",
+  ],
   licensing: ["LICENSE", "LICENSE.*", "COPYING"],
   license: ["LICENSE", "LICENSE.*", "COPYING"],
 };

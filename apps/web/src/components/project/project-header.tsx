@@ -1,4 +1,4 @@
-import { isFactoryMode, type Project } from "@codeden/contracts";
+import { forgeDisplayName, isFactoryMode, type Project, projectForge } from "@codeden/contracts";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, Plus } from "lucide-react";
 import type { ReactNode } from "react";
@@ -19,21 +19,27 @@ export type ProjectSection =
   | "instructions"
   | "settings";
 
-/** Where the folder's code lives, and whether it lost its GitHub remote. */
-function Origin({ project }: { project: Project }) {
-  if (project.kind !== "github") return <span className="truncate">On this computer</span>;
+/** Where the folder's code lives, and whether it lost its forge remote. */
+function Origin({ project, forgeLabel }: { project: Project; forgeLabel: string }) {
+  const forge = projectForge(project);
+  if (!forge) return <span className="truncate">On this computer</span>;
   return (
     <span className="flex min-w-0 items-center gap-1.5" data-testid="project-github-repo">
       <span className="truncate">
-        {project.github.owner}/{project.github.repo}
+        {forge.owner}/{forge.repo}
       </span>
+      {forge.providerType === "gitea" && (
+        <span className="rounded bg-muted px-1 py-px text-3xs text-muted-foreground">
+          {forgeLabel}
+        </span>
+      )}
       {project.remoteWarning && (
         <Link
           to="/projects/$projectId"
           params={{ projectId: project.id }}
           search={{ tab: "github" }}
-          title="The folder no longer has this GitHub remote on origin"
-          aria-label="GitHub remote missing"
+          title={`The folder no longer has this ${forgeLabel} remote on origin`}
+          aria-label={`${forgeLabel} remote missing`}
           className="text-status-waiting"
         >
           <AlertTriangle className="size-3.5" />
@@ -58,6 +64,14 @@ export function ProjectHeader({
 }) {
   const params = { projectId: project.id };
   const factory = isFactoryMode(project.autonomyMode);
+  const forge = projectForge(project);
+  const repoProviders = useSnapshotData((s) => s.settings.repoProviders, []);
+  const configuredProvider = forge
+    ? repoProviders.find((p) => p.id === forge.providerId)
+    : undefined;
+  const forgeLabel = forge
+    ? forgeDisplayName(forge.providerType, configuredProvider?.name)
+    : "GitHub";
   const waiting = useSnapshotData(
     (s) =>
       s.sessions.filter(
@@ -74,7 +88,7 @@ export function ProjectHeader({
         <ProjectTile project={project} className="size-6 rounded-md text-xs" />
         <h1 className="min-w-0 truncate text-base font-semibold tracking-tight">{project.name}</h1>
         <div className="hidden min-w-0 truncate text-[13px] text-muted-foreground @[44rem]:block">
-          <Origin project={project} />
+          <Origin project={project} forgeLabel={forgeLabel} />
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           {actions}
@@ -123,7 +137,7 @@ export function ProjectHeader({
           link={{ to: "/projects/$projectId", params, search: { tab: "github" } }}
           active={section === "github"}
         >
-          {project.kind === "local" && factory ? "Work" : "GitHub"}
+          {project.kind === "local" && factory ? "Work" : forgeLabel}
         </TabLink>
         <TabLink
           link={{ to: "/projects/$projectId/memory", params }}

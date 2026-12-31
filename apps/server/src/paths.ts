@@ -22,6 +22,8 @@ export function homePaths(home: string) {
     token: join(home, "install-token"),
     /** Network access switch, password hash and remote sessions (§15.1). */
     remoteAccess: join(home, "remote-access.json"),
+    /** Owner-only fallback secret store on headless hosts without a persistent OS keychain (§6). */
+    secrets: join(home, "secrets.json"),
     /** Failed remote sign-ins (address and time, never the password). */
     remoteAccessLog: join(home, "logs", "remote-access.log"),
     serverLock: join(home, "server.json"),

@@ -3,6 +3,7 @@ import {
   isFactoryMode,
   type PreviewAction,
   type Project,
+  projectForge,
   tracksWork,
 } from "@codeden/contracts";
 import { conflict, errorMessage } from "../errors";
@@ -39,8 +40,7 @@ const staysText = (programs: Program[]) =>
 function initial(project: Project, note?: string): FactoryPreview {
   return {
     phase: note ? "failed" : "idle",
-    branch:
-      project.kind === "github" ? project.github.defaultBranch : (project.defaultBranch ?? "main"),
+    branch: projectForge(project)?.defaultBranch ?? project.defaultBranch ?? "main",
     sha: null,
     syncedAt: null,
     localNote: null,

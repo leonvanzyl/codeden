@@ -29,7 +29,7 @@ You are running the scheduled **test coverage review** of {{project.name}} ({{da
 
 ## 3. Deliver
 - Open one pull request with `create_pull_request` titled `test: cover ...`, listing each gap, why it matters and what the new tests assert, plus coverage before and after if measured. Attach the test output with `attach_evidence`.
-- For the remaining important gaps, open one GitHub issue (`gh issue create`, label `testing`) listing them with file paths and suggested test cases, unless an equivalent issue is already open.
+- For the remaining important gaps, open one issue (`create_issue`, label `testing`) listing them with file paths and suggested test cases, unless an equivalent issue is already open (`list_issues`).
 - For bugs you found but did not fix, open a separate issue each with reproduction steps.
 
 ## 4. Finish

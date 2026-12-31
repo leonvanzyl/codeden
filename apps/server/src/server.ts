@@ -247,7 +247,7 @@ async function startOwnedServer(
   const secrets =
     opts.secrets === "memory"
       ? new MemorySecretStore()
-      : (opts.secrets ?? (await createSecretStore(log)));
+      : (opts.secrets ?? (await createSecretStore(log, { dataDir: paths.home })));
   const builtin = opts.builtinProviders ?? process.env.CODEDEN_BUILTIN_PROVIDERS !== "0";
   const exec = opts.exec ?? runTool;
   const sandboxes = new SandboxService({
