@@ -3,6 +3,7 @@ import { Menu } from "lucide-react";
 import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { useInPageWindow } from "@/lib/page-window";
 import { cn } from "@/lib/utils";
 import { useViewport } from "@/lib/viewport";
 import { useUiStore } from "@/stores/ui";
@@ -12,7 +13,8 @@ import { Sidebar } from "./sidebar/sidebar";
 export function MobileNavButton({ className }: { className?: string }) {
   const { drawerNav } = useViewport();
   const setNavOpen = useUiStore((s) => s.setNavOpen);
-  if (!drawerNav) return null;
+  const isInWindow = useInPageWindow();
+  if (!drawerNav || isInWindow) return null;
   return (
     <Button
       variant="ghost"
@@ -50,7 +52,14 @@ export function MobileNavDrawer() {
       >
         <SheetTitle className="sr-only">Navigation</SheetTitle>
         <SheetDescription className="sr-only">Orchestrator, inbox and projects</SheetDescription>
-        <Sidebar width="100%" onClose={() => setOpen(false)} />
+        {/* Any link closes it, also one to the page that is open already. */}
+        {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: listens for its links' clicks */}
+        <div
+          className="contents"
+          onClick={(e) => (e.target as Element).closest("a") && setOpen(false)}
+        >
+          <Sidebar width="100%" onClose={() => setOpen(false)} />
+        </div>
       </SheetContent>
     </Sheet>
   );

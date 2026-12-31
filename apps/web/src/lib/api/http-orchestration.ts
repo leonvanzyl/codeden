@@ -4,10 +4,12 @@ import {
   ForgeConnection,
   ForgeProviderSummary,
   ForgeProvidersResponse,
+  GithubCommentResponse,
   GithubConnection,
   GithubIssue,
   GithubIssueDetails,
   GithubIssuesResponse,
+  GithubPr,
   GithubPrDetails,
   GithubPrDiff,
   GithubPrsResponse,
@@ -23,6 +25,7 @@ import {
   SessionGithubResponse,
   StartFreshRoleResponse,
   TriageIssueResult,
+  UndoLocalChangeResponse,
 } from "@codeden/contracts";
 import type { CodeDenClient } from "./client";
 import type {
@@ -76,6 +79,14 @@ export function httpGithubApi(http: Fetcher): GithubApi {
       get(`${project(id)}/issues/${number}`, (v) => GithubIssueDetails.parse(v)),
     sync: (id) => post(`${project(id)}/sync`, {}, (v) => GithubSyncStatus.parse(v)),
     createIssue: (id, req) => post(`${project(id)}/issues`, req, (v) => GithubIssue.parse(v)),
+    comment: (id, number, body) =>
+      post(`${project(id)}/issues/${number}/comments`, { body }, (v) =>
+        GithubCommentResponse.parse(v),
+      ),
+    setIssueState: (id, number, req) =>
+      post(`${project(id)}/issues/${number}/state`, req, (v) => GithubIssue.parse(v)),
+    closePr: (prId) => post(`/prs/${enc(prId)}/close`, {}, (v) => GithubPr.parse(v)),
+    undo: (prId) => post(`/prs/${enc(prId)}/undo`, {}, (v) => UndoLocalChangeResponse.parse(v)),
     pr: (prId) => get(`/prs/${enc(prId)}`, (v) => GithubPrDetails.parse(v)),
     prDiff: (prId) => get(`/prs/${enc(prId)}/diff`, (v) => GithubPrDiff.parse(v)),
     merge: (prId, req = {}) =>

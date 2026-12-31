@@ -7,6 +7,7 @@ import { PatchDiff } from "@/components/on-demand";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
+import { DIFF_SURFACE_CSS } from "@/lib/diff-theme";
 import { platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { useResolvedTheme } from "@/stores/theme";
@@ -20,6 +21,7 @@ function filesUrl(pr: GithubPrDetails): string {
 }
 
 function OpenOnGithub({ pr, label = "Open on GitHub" }: { pr: GithubPrDetails; label?: string }) {
+  if (pr.local) return null;
   return (
     <Button
       variant="link"
@@ -181,6 +183,7 @@ function FileDiffBody({
           patch={diff.patch}
           options={{
             theme: { dark: "pierre-dark", light: "pierre-light" },
+            unsafeCSS: DIFF_SURFACE_CSS,
             themeType: theme,
             diffStyle: "unified",
             overflow: "wrap",

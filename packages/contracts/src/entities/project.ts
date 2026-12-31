@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort, Timestamp } from "../common";
 import { ProjectExecution } from "../execution";
-import { AutonomyMode, DEFAULT_VISION_PATH, FactoryLimits } from "../factory";
+import { AutonomyMode, DEFAULT_VISION_PATH, FactoryLimits, isFactoryMode } from "../factory";
 import { DEFAULT_GITHUB_BASE_URL, DEFAULT_GITHUB_PROVIDER_ID, ForgeRepo } from "../forge";
 
 /**
@@ -116,10 +116,13 @@ export const GitHubRepo = z.object({
 export type GitHubRepo = z.infer<typeof GitHubRepo>;
 
 /**
- * A project. Forge projects (`github` or `gitea`) get the full issue/PR/evidence/factory flow;
- * `local` projects get sessions, worktrees, checkpoints, diffs and automations only (§9).
- * The kind is detected when the project is added and again later (or pinned explicitly in
- * Project Settings). Losing the remote never downgrades a project on its own.
+ * A project. Forge projects (`github` or `gitea`) work through their forge's issues and pull
+ * requests; `local` projects get sessions, worktrees, checkpoints, diffs and automations, and in
+ * a factory mode their work items and changes are kept in CodeDen (`tracksWork`, §9 Local
+ * projects). The kind is detected when the project is added and again later (or pinned explicitly
+ * in Project Settings): a folder that gains a GitHub/Gitea `origin` becomes a forge project (one
+ * with local work in it moves once that work is migrated: until then it stays `local`, with
+ * `pendingGithub`). Losing the remote never downgrades a project on its own.
  */
 export const Project = z.discriminatedUnion("kind", [
   z.object({
@@ -133,7 +136,12 @@ export const Project = z.discriminatedUnion("kind", [
     kind: z.literal("gitea"),
     forge: ForgeRepo,
   }),
-  z.object({ ...projectBase, kind: z.literal("local") }),
+  z.object({
+    ...projectBase,
+    kind: z.literal("local"),
+    /** The GitHub repository found on `origin`, which its local work moves to (`GithubMove`). */
+    pendingGithub: GitHubRepo.optional(),
+  }),
 ]);
 export type Project = z.infer<typeof Project>;
 export type ProjectKind = Project["kind"];
@@ -164,6 +172,19 @@ export function projectForge(project: Project): ForgeRepo | null {
     };
   }
   return null;
+}
+
+/** Whether the project's work would be kept on this computer: git, and no GitHub repository. */
+export function isLocalGitProject(p: Pick<Project, "kind" | "isGitRepo">): boolean {
+  return p.kind === "local" && p.isGitRepo;
+}
+
+/**
+ * Whether the project has work items and changes: a forge project (GitHub or Gitea) always, a
+ * local one while it is a factory.
+ */
+export function tracksWork(p: Pick<Project, "kind" | "isGitRepo" | "autonomyMode">): boolean {
+  return isForgeProject(p) || (isLocalGitProject(p) && isFactoryMode(p.autonomyMode));
 }
 
 type Orderable = Pick<Project, "id" | "name" | "pinned" | "sortOrder">;

@@ -1,4 +1,4 @@
-import { isForgeProject, type Project, type Session } from "@codeden/contracts";
+import { type Project, type Session, tracksWork } from "@codeden/contracts";
 import { CODEDEN_HOME_RULE, rolePrompt } from "../services/orchestration/prompts";
 import { allowedLevel } from "../services/sessions/permissions";
 
@@ -8,8 +8,8 @@ export const MCP_SERVER_NAME = "codeden";
 /** What the CodeDen system prompt depends on: who started the session and where it works. */
 export type PromptSession = Pick<Session, "role" | "startedBy" | "worktreePath" | "autonomy">;
 
-/** The session's project, when it has one: GitHub projects get the pull request flow. */
-export type PromptProject = Pick<Project, "kind"> | null;
+/** The session's project, when it has one: one that tracks work gets the pull request flow. */
+export type PromptProject = Pick<Project, "kind" | "isGitRepo" | "autonomyMode"> | null;
 
 /**
  * The decisions that are the user's to make. Everything else an agent decides itself, states
@@ -25,12 +25,22 @@ CodeDen tools are on the \`${MCP_SERVER_NAME}\` MCP server:
 - \`report_progress\`: one line about what you are doing now, at the start of each phase.
 - \`ask_user\`: only for a decision that is the user's to make (see above). If it returns "pending", finish what you can and end your turn; the answer arrives as your next message.
 - \`share_to_chat\`: show the user a file or image instead of describing it.
-- Browser (\`browser_navigate\`, \`browser_snapshot\`, \`browser_click\`, \`browser_type\`, \`browser_press\`, \`browser_mouse\`, \`browser_select\`, \`browser_upload\`, \`browser_dialog\`, \`browser_screenshot\`, \`browser_logs\`, \`browser_wait\`, \`browser_evaluate\`, \`browser_open_dev_server\`): the same browser the user watches. Use it to check UI work: open the dev server, read the page with \`browser_snapshot\`, act on element refs, check \`browser_logs\` for errors. Where there is no useful ref (canvas, map, drag handle, hover menu), click, hover, drag or scroll at screenshot coordinates with \`browser_mouse\`. Choose options of \`<select>\` menus with \`browser_select\` and upload files with \`browser_upload\`, not by clicking. A page's alert, confirm or prompt waits for an answer: give it with \`browser_dialog\`. Call \`browser_screenshot\` with \`share: true\` for screenshots that show your result.
+- Browser (\`browser_navigate\`, \`browser_snapshot\`, \`browser_find\`, \`browser_click\`, \`browser_type\`, \`browser_press\`, \`browser_hover\`, \`browser_mouse\`, \`browser_select\`, \`browser_upload\`, \`browser_dialog\`, \`browser_tabs\`, \`browser_batch\`, \`browser_screenshot\`, \`browser_logs\`, \`browser_wait\`, \`browser_evaluate\`, \`browser_open_dev_server\`): the same browser the user watches. Use it to check UI work: open the dev server, read the page with \`browser_snapshot\` (or look for one thing with \`browser_find\`) and act on element refs. Actions wait for the page to settle and report new errors, tabs and addresses, so read the page again only when you need its content. When you know several steps ahead, such as filling a form, send them as one \`browser_batch\`. It doesn't open files from disk: serve them. Where there is no useful ref (canvas, map, drag handle), click, hover, drag or scroll at screenshot coordinates with \`browser_mouse\`. Choose options of \`<select>\` menus with \`browser_select\` and upload files with \`browser_upload\`, not by clicking. A page's alert, confirm or prompt waits for an answer: give it with \`browser_dialog\`. Call \`browser_screenshot\` with \`share: true\` for screenshots that show your result.
 - \`generate_image\` (when listed): create images into your worktree, e.g. \`public/hero.png\`.
 - Repository projects (GitHub and Gitea): \`create_pull_request\` pushes your branch and opens the PR (linked to your issue and this session); \`attach_evidence\` posts screenshots, files and test output on it, or on any issue (\`target\`); \`list_issues\`, \`get_issue\`, \`create_issue\`, \`comment_on_issue\`, \`list_pull_requests\`, \`get_pr_status\` (checks, reviews, mergeability), and CI Actions tools (\`list_ci_runs\`, \`get_ci_run\` for jobs/steps/artifacts, \`get_ci_logs\` for job execution logs, \`download_ci_artifact\`, and \`rerun_ci_run\`) work on both GitHub and Gitea. To attach screenshots, always use \`attach_evidence\` (pass the \`File:\` path \`browser_screenshot\` prints, a file in your worktree, or an \`artifactId\`).
 - If a CodeDen tool fails with "CodeDen server unreachable", CodeDen is restarting: wait a few seconds and call the same tool again.
 - \`finish\`: record the outcome and a short summary once your assigned task is done.
 - \`suggest_followups\`: 2 to 4 short next prompts the user might send, including optional next steps you would otherwise ask about. Call it as the last action of every turn.`;
+
+/** How issues and pull requests work in a factory without a GitHub repository (§9). */
+const LOCAL_WORK = `## Issues and pull requests in this project
+
+This project has no GitHub repository and no remote: CodeDen keeps its issues and pull requests on this computer, with numbers of its own. There is nothing to fetch or push, and \`gh\` has nothing to show.
+
+- \`create_pull_request\` submits the commits on your branch as a pull request. Nothing leaves this computer. Call it again to submit new commits.
+- \`get_issue\` reads an issue with its comments; \`comment_on_issue\`, \`attach_evidence\` and \`get_pr_status\` work as described above.
+- The default branch is the local one: start from it, rebase onto it and compare with it. Never merge into it, move it or check it out yourself: CodeDen merges.
+- CI is the \`checks\` in \`.codeden/project.json\`. CodeDen runs them on your branch merged into the default branch, after you submit it.`;
 
 /** Where the agent works: its own worktree, or a folder it shares with the user. */
 function workspaceLine(session: PromptSession): string {
@@ -70,7 +80,7 @@ function gitLines(session: PromptSession, project: PromptProject): string[] {
   const lines = [
     "- This worktree and its branch are yours: edit files, run the project's checks and commit as you go without asking, unless your brief says otherwise.",
   ];
-  if (!project || !isForgeProject(project)) return lines;
+  if (!project || !tracksWork(project)) return lines;
   lines.push(
     session.startedBy.kind === "user"
       ? "- Open a pull request with `create_pull_request` when the user asks for one; otherwise offer it with `suggest_followups` instead of asking."
@@ -114,6 +124,7 @@ export function agentPrompt(session: PromptSession, project: PromptProject): str
     ...lines,
     "",
     TOOLS,
+    ...(project?.kind === "local" && tracksWork(project) ? ["", LOCAL_WORK] : []),
   ].join("\n");
 }
 

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   DEFAULT_GITHUB_BASE_URL,
   DEFAULT_GITHUB_PROVIDER_ID,
@@ -28,6 +29,8 @@ export interface ReconcileFacts {
   gitDirPresent: boolean;
   /** The detected git root is the project folder itself (not a parent checkout). */
   ownCheckout: boolean;
+  /** Work items or changes are kept here, which move to GitHub first (`local-work/move.ts`). */
+  hasLocalWork: boolean;
 }
 
 const label = (r: Pick<GitHubRepo, "owner" | "repo">) => `${r.owner}/${r.repo}`;
@@ -106,7 +109,8 @@ const keeping =
  * Apply what re-detecting a project's folder found (§9). Pure: the caller appends the event.
  *
  * - local → forge (when `forgeMode !== "local"`): a matching GitHub or Gitea `origin` upgrades
- *   the project to `kind: "github" | "gitea"`.
+ *   the project to `kind: "github" | "gitea"` (at once, or for GitHub with local work in it,
+ *   once that work moved via `pendingGithub`).
  * - pinned forge (`forge.manual`): keeps the user's chosen provider/repo even when `origin`
  *   differs (e.g. a custom SSH alias).
  * - not a git checkout → checkout: the default branch is recorded, so worktrees work.
@@ -249,14 +253,32 @@ function reconcileRemote(
     return keep("unchanged", "Project is set to local-only");
   }
 
+  const gh = detected.github;
+  if (gh && facts.hasLocalWork && detectedForge?.providerType === "github") {
+    const message = `Its work moves to ${label(gh)}: what is in progress finishes here first`;
+    if (
+      project.kind === "local" &&
+      project.pendingGithub &&
+      isDeepStrictEqual(project.pendingGithub, gh)
+    ) {
+      return keep("github_pending", message);
+    }
+    return update({ ...project, kind: "local", pendingGithub: gh }, "github_pending", message);
+  }
+  const pendingGithub = project.kind === "local" ? project.pendingGithub : undefined;
+  const local =
+    project.kind === "local" ? (({ pendingGithub: _p, ...rest }) => rest)(project) : project;
   if (detectedForge) {
     const next = withForge(
-      { ...project, defaultBranch: project.defaultBranch ?? detectedForge.defaultBranch },
+      { ...local, defaultBranch: local.defaultBranch ?? detectedForge.defaultBranch },
       detectedForge,
     );
     const outcome: ProjectRefreshOutcome =
       detectedForge.providerType === "github" ? "github_connected" : "forge_connected";
     return update(next, outcome, `Connected to ${label(detectedForge)}`);
+  }
+  if (pendingGithub) {
+    return update(local, "unchanged", "The GitHub remote is gone again: its work stays here");
   }
   if (!detected.isGitRepo) {
     return keep("unchanged", "Not a git repository yet, so there is no forge remote");

@@ -7,6 +7,7 @@ import {
   isFactoryMode,
   type Project,
   projectForge,
+  tracksWork,
 } from "@codeden/contracts";
 import { type Exec, runTool } from "../exec";
 import { parseForgeRemote, parseGitHubRemote } from "../projects/detect";
@@ -55,12 +56,14 @@ export class Checkout {
   async fetch(project: Project) {
     const forge = projectForge(project);
     if (
-      !forge ||
       !isFactoryMode(project.autonomyMode) ||
+      !tracksWork(project) ||
       project.archivedAt ||
       project.remoteWarning
     )
       throw new Error("Connect this factory to its repository first.");
+    if (project.kind === "local") return this.localBranch(project);
+    if (!forge) throw new Error("Connect this factory to its repository first.");
     const { owner, repo, defaultBranch: branch } = forge;
     const cwd = project.path;
     if (!forge.manual) {
@@ -105,8 +108,18 @@ export class Checkout {
     );
     return { cwd, root, ref, sha, branch };
   }
+  /** Changes of a project without GitHub merge into its own default branch: nothing to fetch. */
+  private async localBranch({ id, path: cwd, defaultBranch }: Project) {
+    const branch = defaultBranch ?? "main";
+    await this.git(cwd, "check-ref-format", "--branch", branch);
+    const ref = `refs/heads/${branch}`;
+    const sha = await this.git(cwd, "rev-parse", "--verify", ref);
+    const root = join(this.home, "factory-apps", digest([id, "local", branch]).slice(0, 24));
+    return { cwd, root, ref, sha, branch };
+  }
   async syncOriginal(target: Target): Promise<string | null> {
     const { cwd, branch, sha, ref } = target;
+    if (ref === `refs/heads/${branch}`) return null;
     try {
       if ((await this.git(cwd, "symbolic-ref", "HEAD")) !== `refs/heads/${branch}`)
         return "Working on another branch. Your checkout was left alone.";

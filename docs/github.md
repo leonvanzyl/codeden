@@ -1,6 +1,6 @@
 # GitHub
 
-Projects with a GitHub remote get the full flow: issues and PRs synced into CodeDen, sessions linked to their issue, branch and PR, evidence that renders inline, and PR reviews in your inbox. Local-only folders work without any of this.
+Projects with a GitHub remote get the full flow: issues and PRs synced into CodeDen, sessions linked to their issue, branch and PR, evidence that renders inline, and PR reviews in your inbox. Projects without one keep working: a factory then [keeps its issues and pull requests on your computer](software-factory.md#without-github).
 
 ## Connecting
 
@@ -29,7 +29,7 @@ Sync produces events that the rest of CodeDen reacts to: `issue.opened`, `issue.
 
 - **Project → GitHub tab:** open issues and pull requests with their checks and review state.
 - **Session header badges:** the linked issue and PR.
-- **Right panel → Issue / PR tab** (**Alt+5**): the session's PR with live status, checks, reviews, mergeability, description and changed files. The same view opens when you click a pull request in the project's GitHub tab.
+- **Right panel → GitHub tab** (**Alt+5**): the session's PR with live status, checks, reviews, mergeability, description and changed files. The same view opens when you click a pull request in the project's GitHub tab.
 - **Inbox:** PRs ready for review.
 
 ### Reading a pull request's changes
@@ -43,13 +43,13 @@ Sync produces events that the rest of CodeDen reacts to: `issue.opened`, `issue.
 Every session records its issue, branch, PR and commits.
 
 - **Branches** are `codeden/<slug>-<id>` by default, on a fresh worktree under `~/.codeden/wt/`.
-- **Pull requests** are opened by the agent with `create_pull_request`. In a session you started, the agent opens one when you ask: type it, or click **Open PR** in the git bar or the **Issue / PR** tab. Sessions a PM, automation or the factory started open theirs when the work is done. `create_pull_request` refuses to run with uncommitted changes unless the agent passes a commit message, pushes the session branch, then creates the PR (or updates the open one for that branch). The body gets `Fixes #<issue>` when the session has an issue, plus a footer naming the CodeDen session.
+- **Pull requests** are opened by the agent with `create_pull_request`. In a session you started, the agent opens one when you ask: type it, or click **Open PR** in the git bar or the panel's **GitHub** tab. Sessions a PM, automation or the factory started open theirs when the work is done. `create_pull_request` refuses to run with uncommitted changes unless the agent passes a commit message, pushes the session branch, then creates the PR (or updates the open one for that branch). The body gets `Fixes #<issue>` when the session has an issue, plus a footer naming the CodeDen session.
 - **A PR belongs** to the session that opened it, or to the session whose branch is its head.
 - **Comments** CodeDen posts carry a hidden `<!-- codeden -->` marker (they're posted with your token). It's stripped again when comments are shown to agents or in the UI, and those comments never trigger automations.
 
 ## Reviewing and merging
 
-When a session's PR is open, out of draft and its checks have passed (or it has none), a **PR review** item appears in your inbox. Review it in the Issue / PR tab and use **Squash and merge** (squash is the default), or merge on GitHub. Merging or closing the PR resolves the inbox item.
+When a session's PR is open, out of draft and its checks have passed (or it has none), a **PR review** item appears in your inbox. Review it in the session's GitHub tab and use **Squash and merge** (squash is the default), or merge on GitHub. Merging or closing the PR resolves the inbox item.
 
 When a session's PR is merged, CodeDen:
 
@@ -88,7 +88,7 @@ Browser screenshots taken with `browser_screenshot` can go straight into evidenc
 
 ## Local-only projects
 
-A folder without a GitHub remote gets sessions, worktrees, checkpoints, diffs, the workbench and automations that don't need GitHub. GitHub lists are simply empty, and no GitHub request is ever made for it. Templates marked `requiresGithub` (issue triage, stale PR follow-up) aren't offered, and the factory modes need a GitHub project.
+A folder without a GitHub remote gets sessions, worktrees, checkpoints, diffs, the workbench and automations that don't need GitHub, and no GitHub request is ever made for it. Templates marked `requiresGithub` (issue triage, stale PR follow-up) aren't offered. The factory modes work: their issues and pull requests are on the project's **Work** tab, kept on your computer (see [Without GitHub](software-factory.md#without-github)).
 
 ### When a folder gets a GitHub remote later
 
@@ -96,11 +96,11 @@ A project's git checkout and GitHub remote (`origin`) are detected when you add 
 
 - **after every agent turn** in a local-only project, the moment an agent may have run `git init`, created a repository or pushed to one;
 - **when the server starts**, for every project;
-- **on demand**, with **Check again** on the GitHub tab's "Local-only project" screen, in a session's Issue / PR tab, and next to the "A GitHub project" requirement in the Autonomy dialog. It tells you what it found, such as "Connected to owner/repo" or "Still no GitHub remote on origin".
+- **on demand**, with **Check again** on the GitHub tab's "Local-only project" screen and in a session's GitHub tab, or **Look for a GitHub remote** on a factory's Work tab and in the Project mode dialog. It tells you what it found, such as "Connected to owner/repo" or "Still no GitHub remote on origin".
 
 What a check changes:
 
-- **A GitHub `origin` appeared:** the project becomes a GitHub project. The header shows the repository, the GitHub tab fills with issues and PRs (the first import is silent), and the factory modes become available. No reload is needed.
+- **A GitHub `origin` appeared:** the project becomes a GitHub project. The header shows the repository, and the GitHub tab fills with issues and PRs (the first import is silent). No reload is needed. A factory that kept its work on your computer finishes what is in progress and moves its open issues first (see [Connecting GitHub later](software-factory.md#connecting-github-later)).
 - **The folder became a git checkout:** its default branch is recorded, so worktrees work.
 - **`origin` moved to another repository:** the project follows it. Issues and PRs synced from the old repository are dropped and the new one is imported from scratch.
 - **The GitHub `origin` is gone:** nothing is downgraded and nothing is lost. The project keeps its repository and shows a "GitHub remote is missing" warning on the GitHub tab. Restore the remote and **Check again**, or choose **Make local-only** (synced issues and PRs stay in the database, and adding the remote back later reconnects the project).

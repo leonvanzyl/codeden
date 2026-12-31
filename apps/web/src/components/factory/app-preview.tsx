@@ -25,7 +25,7 @@ import { platform } from "@/lib/platform";
 
 const label: Record<FactoryPreview["phase"], string> = {
   idle: "Stopped",
-  syncing: "Syncing with GitHub",
+  syncing: "Getting the latest version",
   ready: "Ready to start",
   installing: "Setting up",
   starting: "Starting server",
@@ -72,12 +72,7 @@ export function AppPreviewButton({
       }}
     >
       <DialogTrigger asChild>
-        <Button
-          variant={compact ? "ghost" : "outline"}
-          size={compact ? "icon-sm" : "sm"}
-          aria-label={title}
-          title={title}
-        >
+        <Button variant="ghost" size={compact ? "icon-sm" : "sm"} aria-label={title} title={title}>
           {busy ? (
             <LoaderCircle className="animate-spin motion-reduce:animate-none" />
           ) : (
@@ -89,11 +84,11 @@ export function AppPreviewButton({
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <MonitorPlay className="size-4 text-primary" /> Test app locally
+            <MonitorPlay className="size-4 text-muted-foreground" /> Test app locally
           </DialogTitle>
           <DialogDescription>
-            Run the merged app in a separate checkout on this computer. It follows GitHub and
-            restarts after merges, even when this window is closed.
+            Run the merged app in a separate checkout on this computer. It follows every merge and
+            restarts with it, even when this window is closed.
           </DialogDescription>
         </DialogHeader>
         {state && (
@@ -166,6 +161,7 @@ export function AppPreviewButton({
               </p>
             )}
             {state.localNote && <p className="text-xs text-muted-foreground">{state.localNote}</p>}
+            {state.note && <p className="text-xs text-muted-foreground">{state.note}</p>}
             {state.output && (
               <details className="text-xs" open={state.phase === "failed"}>
                 <summary className="cursor-pointer text-muted-foreground">Server output</summary>

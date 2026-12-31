@@ -127,7 +127,7 @@ export function ProjectSourcePicker({
                 "folder",
                 FolderOpen,
                 "Local folder",
-                "Choose or create a folder; GitHub or Gitea features turn on automatically when origin matches a provider.",
+                "Choose or create a folder. Its work stays on this computer until origin matches GitHub or a configured Gitea provider.",
               ],
               [
                 "clone",
@@ -261,8 +261,8 @@ export function AddProjectDialog() {
         <DialogHeader className="shrink-0 pr-8">
           <DialogTitle>Add a project</DialogTitle>
           <DialogDescription>
-            GitHub and Gitea repos get issues, PRs, evidence and the factory. Local folders work
-            too.
+            A folder on this computer or a repository on GitHub or Gitea. Factories work with all of
+            them.
           </DialogDescription>
         </DialogHeader>
         <ProjectSourcePicker

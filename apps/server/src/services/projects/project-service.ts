@@ -52,6 +52,8 @@ export interface ProjectServiceDeps {
   projectsDir: string;
   /** User-configured repo providers from settings (`Settings.repoProviders`). */
   providers?: () => ForgeProviderConfig[];
+  /** Whether the project keeps work items or changes on this computer (§9, Local projects). */
+  hasLocalWork?: (projectId: string) => boolean;
 }
 
 const CLONE_TIMEOUT_MS = 10 * 60_000;
@@ -482,6 +484,7 @@ export class ProjectService {
       now,
       gitDirPresent: existsSync(join(project.path, ".git")),
       ownCheckout: !detected.gitRoot || sameRealPath(detected.gitRoot, project.path),
+      hasLocalWork: this.deps.hasLocalWork?.(project.id) ?? false,
     });
   }
 

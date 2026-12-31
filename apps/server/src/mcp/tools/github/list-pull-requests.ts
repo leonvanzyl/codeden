@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineTool } from "../../define";
-import { githubProject } from "../shared/helpers";
+import { trackedProject } from "../shared/helpers";
 import { inGithubProject } from "./available";
 
 /** `list_pull_requests` (§9): list this project's synced pull requests (GitHub or Gitea). */
@@ -16,7 +16,7 @@ export const listPullRequestsTool = defineTool({
     limit: z.int().min(1).max(100).optional(),
   }),
   handler: async (query, { services, projectId }) => {
-    const project = githubProject(services, projectId);
+    const project = trackedProject(services, projectId);
     const prs = services.github.listPrs(project.id, query.state ?? "open", query.limit ?? 50);
     return { count: prs.length, prs };
   },

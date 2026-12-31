@@ -35,7 +35,7 @@ export function ProjectSettings({ project }: { project: Project }) {
       params={{ section: "providers" }}
       className="underline underline-offset-2 hover:text-foreground"
     >
-      Settings → Providers → Agent sessions
+      Settings → Providers → Coding agents
     </Link>
   );
 
@@ -91,7 +91,7 @@ export function ProjectSettings({ project }: { project: Project }) {
                   close();
                 }}
               >
-                Settings default: Agent sessions in Settings
+                Settings default: Coding agents in Settings
               </PickerFooterChoice>
             )}
           />
@@ -99,7 +99,7 @@ export function ProjectSettings({ project }: { project: Project }) {
       </SettingRow>
       <SettingRow
         label="Permissions"
-        help={`What new sessions start with. Default: ${AUTONOMY[globalAutonomy].short}, from Settings → Autonomy.`}
+        help={`What new sessions start with. Default: ${AUTONOMY[globalAutonomy].short}, from Settings → Permissions.`}
         stacked
       >
         <Segmented<AutonomyLevel | typeof SETTINGS_DEFAULT>

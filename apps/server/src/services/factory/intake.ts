@@ -106,7 +106,7 @@ export async function intakeIssues(
       ctx.store.updateItem(item.id, (i) => ({
         ...i,
         stage: "rejected",
-        reason: "The issue was closed on GitHub",
+        reason: "The issue was closed",
         finishedAt: ctx.now().toISOString(),
       }));
     } else if (

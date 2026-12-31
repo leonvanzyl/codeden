@@ -5,6 +5,7 @@ import {
   type FactoryItemStage,
   type FactoryLoopState,
   type FactoryPrState,
+  type FactoryStatus,
   type FactoryTuning,
   type InvestigationOutcome,
   type MergeCheckName,
@@ -46,7 +47,7 @@ export const MODES: {
     label: "Software factory",
     summary:
       "Issues from you and people you trust become reviewed pull requests, with tests and screenshots.",
-    finds: "You and trusted authors, on GitHub",
+    finds: "You and trusted authors",
     merges: "You (or CodeDen, with auto-merge)",
     experimental: true,
   },
@@ -67,6 +68,22 @@ export const MODE_LABEL: Record<AutonomyMode, string> = {
   software_factory: "Software factory",
   dark_factory: "Dark factory",
 };
+
+/**
+ * How far a stop is: null once every agent is gone. It takes some seconds, and `isStuck` says that
+ * an agent didn't stop, however CodeDen tried.
+ */
+export function stopProgress(
+  { stillRunning }: Pick<FactoryStatus, "stillRunning">,
+  isStuck: boolean,
+) {
+  const n = stillRunning.length;
+  if (n === 0) return null;
+  const agents = n === 1 ? "one agent" : `${n} agents`;
+  return isStuck
+    ? { isStuck, label: "Stopped", detail: `except ${agents} still at work` }
+    : { isStuck, label: "Stopping", detail: `${agents} to go` };
+}
 
 export const LOOP_LABEL: Record<FactoryLoopState, { label: string; tone: Tone }> = {
   idle: { label: "Idle", tone: "idle" },
@@ -144,7 +161,7 @@ export const PR_STATE_LABEL: Record<FactoryPrState, { label: string; tone: Tone;
 
 export const SOURCE_LABEL: Record<FactoryItemSource, string> = {
   discovery: "Dark factory scout",
-  issue: "GitHub issue",
+  issue: "Issue",
   failed_check: "Failed check on main",
   revert: "Revert",
 };
@@ -220,8 +237,8 @@ export const LANE_HELP: Record<WorkType, string> = {
 /** Where the work comes from (the diagram's first node). */
 export function issueHelp(dark: boolean): string {
   return dark
-    ? "Work starts as a GitHub issue, filed by the scout, by you or by a trusted author. Issues from anyone else are ignored until you let them in."
-    : "Work starts as a GitHub issue filed by you or a trusted author. Issues from anyone else are ignored until you let them in.";
+    ? "Work starts as an issue, filed by the scout, by you or by a trusted author. Issues from anyone else are ignored until you let them in."
+    : "Work starts as an issue filed by you or a trusted author. Issues from anyone else are ignored until you let them in.";
 }
 
 /** What happens at a pipeline step and what moves the work on (the diagram's node hints). */
@@ -248,7 +265,7 @@ export function stepHelp(step: PipelineStep, type: WorkType | null, autoMerge: b
     case "merge":
       return autoMerge
         ? "With every check green, CodeDen merges the pull request itself and watches CI on main; a regression opens a revert and pauses the factory. Work let in from an untrusted author always waits for you."
-        : "With every check green, the pull request is ready for you: review it and merge it on GitHub.";
+        : "With every check green, the pull request is ready for you: review it and merge it.";
     case "ignored":
       return "Opened by someone who isn't a trusted author, so the factory leaves it alone until you let it in.";
     case "done":
@@ -333,7 +350,7 @@ export const CHECK_LABEL: Record<MergeCheckName, string> = {
 };
 
 export const CHECK_HELP: Record<MergeCheckName, string> = {
-  ci: "The PR's checks passed on GitHub.",
+  ci: "The PR's checks passed.",
   tests: "Tests changed with the code, or the change needs none.",
   test_results: "The PR reports its test results (a Test results section or attached output).",
   review:

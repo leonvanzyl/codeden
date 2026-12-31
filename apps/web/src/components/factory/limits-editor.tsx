@@ -93,8 +93,50 @@ export interface LimitsProps {
   onTuningChange?: (t: TuningDraft) => void;
   /** Show the dark factory's scout limits. */
   dark?: boolean;
+  /** Its work is kept on this computer: nobody else files issues, and no CI runs elsewhere. */
+  local?: boolean;
   /** The project, so the agent pickers list its own models where a provider has them. */
   projectId?: string;
+}
+
+type LimitsRowProps = Pick<LimitsProps, "limits" | "onChange">;
+
+/** How many agents the factory may run at the same time. */
+export function AgentsAtOnceRow({ limits, onChange }: LimitsRowProps) {
+  const id = useId();
+  return (
+    <FactoryRow
+      label="Agents at once"
+      htmlFor={id}
+      help="How many agents work at the same time."
+      hint="The pool that builders, reviewers and the scout share."
+    >
+      <NumberField
+        id={id}
+        min={1}
+        value={limits.maxConcurrentSessions}
+        onChange={(maxConcurrentSessions) => onChange({ ...limits, maxConcurrentSessions })}
+        className="h-8 text-[13px]"
+      />
+    </FactoryRow>
+  );
+}
+
+/** Whether the factory merges by itself, or every pull request waits for a person. */
+export function AutoMergeRow({ limits, onChange }: LimitsRowProps) {
+  return (
+    <SwitchRow
+      label="Merge automatically"
+      help={
+        limits.autoMerge
+          ? "Merges a pull request once every check passes."
+          : "Off: every pull request waits for you. Best to start."
+      }
+      hint="With it on, the factory merges a pull request by itself once every check passes. Work let in from an untrusted author always waits for you."
+      checked={limits.autoMerge}
+      onChange={(autoMerge) => onChange({ ...limits, autoMerge })}
+    />
+  );
 }
 
 /**
@@ -110,43 +152,23 @@ export function LimitsEditor({
   onTuningChange,
   githubLogin,
   dark = false,
+  local = false,
   projectId,
 }: LimitsProps & {
   /** The account CodeDen uses on GitHub (always trusted), when known. */
   githubLogin?: string | null;
 }) {
   const id = useId();
+  // As typed: read back from the parsed lists, a new line would vanish under the cursor.
   const [authors, setAuthors] = useState(() => limits.trustedAuthors.join("\n"));
+  const [paths, setPaths] = useState(() => limits.protectedPaths.join("\n"));
   const [advanced, setAdvanced] = useState(false);
   return (
     <div className="space-y-5" data-testid="limits-editor">
       <FactoryGroup title="Basics" description="Most projects only need these.">
         <DailyBudgetRow limits={limits} onChange={onChange} />
-        <FactoryRow
-          label="Agents at once"
-          htmlFor={`${id}-conc`}
-          help="How many agents work at the same time."
-          hint="The pool that builders, reviewers and the scout share."
-        >
-          <NumberField
-            id={`${id}-conc`}
-            min={1}
-            value={limits.maxConcurrentSessions}
-            onChange={(maxConcurrentSessions) => onChange({ ...limits, maxConcurrentSessions })}
-            className="h-8 text-[13px]"
-          />
-        </FactoryRow>
-        <SwitchRow
-          label="Merge automatically"
-          help={
-            limits.autoMerge
-              ? "Merges a pull request once every check passes."
-              : "Off: every pull request waits for you. Best to start."
-          }
-          hint="With it on, the factory merges a pull request by itself once every check passes. Work let in from an untrusted author always waits for you."
-          checked={limits.autoMerge}
-          onChange={(autoMerge) => onChange({ ...limits, autoMerge })}
-        />
+        <AgentsAtOnceRow limits={limits} onChange={onChange} />
+        <AutoMergeRow limits={limits} onChange={onChange} />
         {!dark && tuning && onTuningChange && (
           <SwitchRow
             label="Approve specs before building"
@@ -156,24 +178,26 @@ export function LimitsEditor({
             onChange={(specApproval) => onTuningChange({ ...tuning, specApproval })}
           />
         )}
-        <FactoryRow
-          label="Trusted authors"
-          htmlFor={`${id}-authors`}
-          help={`Only their issues are picked up${githubLogin ? `, plus @${githubLogin}` : ""}. One GitHub login per line.`}
-          hint="The factory only takes on issues these people open, plus the account CodeDen uses on GitHub. On a public repository anyone can open an issue: everyone else's are ignored until you let one in."
-          stacked
-        >
-          <Textarea
-            id={`${id}-authors`}
-            value={authors}
-            placeholder={"octocat\nmy-teammate"}
-            onChange={(e) => {
-              setAuthors(e.target.value);
-              onChange({ ...limits, trustedAuthors: parseLogins(e.target.value) });
-            }}
-            className="min-h-14 font-mono text-[12.5px]"
-          />
-        </FactoryRow>
+        {!local && (
+          <FactoryRow
+            label="Trusted authors"
+            htmlFor={`${id}-authors`}
+            help={`Only their issues are picked up${githubLogin ? `, plus @${githubLogin}` : ""}. One GitHub login per line.`}
+            hint="The factory only takes on issues these people open, plus the account CodeDen uses on GitHub. On a public repository anyone can open an issue: everyone else's are ignored until you let one in."
+            stacked
+          >
+            <Textarea
+              id={`${id}-authors`}
+              value={authors}
+              placeholder={"octocat\nmy-teammate"}
+              onChange={(e) => {
+                setAuthors(e.target.value);
+                onChange({ ...limits, trustedAuthors: parseLogins(e.target.value) });
+              }}
+              className="min-h-14 font-mono text-[12.5px]"
+            />
+          </FactoryRow>
+        )}
       </FactoryGroup>
 
       <FactoryGroup title="Safety" description="Keep the factory in bounds.">
@@ -186,17 +210,18 @@ export function LimitsEditor({
         >
           <Textarea
             id={`${id}-paths`}
-            value={limits.protectedPaths.join("\n")}
+            value={paths}
             placeholder={"**/auth/**\ninfra/**"}
-            onChange={(e) =>
+            onChange={(e) => {
+              setPaths(e.target.value);
               onChange({
                 ...limits,
                 protectedPaths: e.target.value
                   .split("\n")
                   .map((l) => l.trim())
                   .filter(Boolean),
-              })
-            }
+              });
+            }}
             className="min-h-14 font-mono text-[12.5px]"
           />
         </FactoryRow>
@@ -259,6 +284,7 @@ export function LimitsEditor({
             tuning={tuning}
             onTuningChange={onTuningChange}
             dark={dark}
+            local={local}
             projectId={projectId}
           />
         )}

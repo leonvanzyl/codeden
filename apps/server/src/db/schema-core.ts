@@ -89,6 +89,8 @@ export const projects = sqliteTable(
     forge: json<ForgeRepo>("forge"),
     /** When `"local"`, re-detection will not auto-upgrade the project to a forge. */
     forgeMode: text("forge_mode", { enum: ["auto", "local"] }),
+    /** The repository a local project's work moves to (`Project.pendingGithub`). */
+    pendingGithub: json<GitHubRepo>("pending_github"),
     /** Set when re-detection found the forge remote missing (§9); null when all is well. */
     remoteWarning: json<ProjectRemoteWarning>("remote_warning"),
     createdAt: text("created_at").notNull(),

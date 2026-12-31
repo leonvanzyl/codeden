@@ -6,6 +6,10 @@ import {
   CliUpdateStatus,
   CompactSessionResponse,
   CreateProjectResponse,
+  DenNewProjectResult,
+  DenResumeResult,
+  DenSnapshot,
+  DenStopResult,
   DiffResult,
   DisconnectGithubResponse,
   DismissInboxResponse,
@@ -74,6 +78,7 @@ import { httpAuthApi, httpNetworkApi } from "./network-api";
 import { httpQueueApi } from "./queue-api";
 import { RealtimeSocket } from "./realtime-socket";
 import { openTerminalSocket } from "./terminal-channel";
+import { httpTutorialApi } from "./tutorial-api";
 import type { MentionCandidate } from "./types";
 import { httpUpdatesApi } from "./updates-api";
 
@@ -124,8 +129,14 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       const qs = params.size ? `?${params}` : "";
       return get(`/sessions/${enc(id)}/snapshot${qs}`, (v) => SessionSnapshot.parse(v));
     },
+    getDen: () => get("/den", (v) => DenSnapshot.parse(v)),
+    newDenProject: (name) => post("/den/projects", { name }, (v) => DenNewProjectResult.parse(v)),
+    stopDen: (mode, projectId) =>
+      post("/den/stop", { mode, projectId }, (v) => DenStopResult.parse(v)),
+    resumeDen: (projectId) => post("/den/resume", { projectId }, (v) => DenResumeResult.parse(v)),
     subscribe: (fromSeq, onMessage) => socket.subscribe(fromSeq, onMessage),
     watchSession: (id, fromSeq, onMessage) => socket.watch(id, fromSeq, onMessage),
+    watchActivity: (sessionIds, onActs) => socket.watchActivity(sessionIds, onActs),
     onConnectionChange: (listener) => socket.onState(listener),
 
     getSessionDetail: (id) => get(`/sessions/${enc(id)}`, (v) => SessionDetail.parse(v)),
@@ -225,6 +236,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     },
     automations: httpAutomationsApi(http),
     factory: httpFactoryApi(http),
+    tutorial: httpTutorialApi(http),
 
     updateSettings: (patch) => call("PATCH", "/settings", patch, (v) => Settings.parse(v)),
     secrets: httpSecretsApi(http),
